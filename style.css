@@ -507,3 +507,40 @@ html { background: var(--paper); }
 #toast { background: var(--deep); color: var(--ink); border: 1px solid var(--rule); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 .actions[hidden] { display: none; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- search results ---- */
+
+.search { z-index: 2; }
+.where-row { position: relative; }
+.sdrop { overscroll-behavior: contain; position: absolute; left: 16px; right: 16px; top: calc(100% - 6px); z-index: 5; max-height: min(60vh, 420px); overflow-y: auto; background: var(--deep); border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
+.sdrop[hidden] { display: none; }
+.sdrop p { margin: 0; padding: 14px; color: var(--quiet); font-size: 14px; }
+.sitem { display: grid; grid-template-columns: 62px 1fr auto; column-gap: 10px; align-items: baseline; width: 100%; min-height: 48px; padding: 9px 14px; background: none; border: 0; border-top: 1px solid var(--rule); text-align: left; color: var(--quiet); }
+.sitem:first-child { border-top: 0; }
+.sitem.on, .sitem:active { background: var(--field); }
+.sitem > b { font-size: 21px; font-weight: 500; }
+.sitem > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+.sitem b b, .sitem span b { color: var(--ink); font-weight: 700; }
+.sitem small { font-size: 12px; }
+.pick b { font-weight: 700; }
+
+/* ---- your team: yellow number, a yellow edge on its row, a faint tint ---- */
+
+mark, .mine .team, .mine .row.free a.team { background: none !important; color: var(--marker) !important; padding: 0; margin: 0; font-weight: 700; }
+.rows li.mine { position: relative; background: color-mix(in srgb, var(--marker) 8%, transparent); }
+.rows li.mine::before, .rows li.al:has(mark)::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--marker); pointer-events: none; z-index: 1; }
+.rows li.al:has(mark) { position: relative; }
+.rows li.mine.open > .row, .rows li.mine > .row:active, .rows li.mine > .mrow:active { background: color-mix(in srgb, var(--marker) 8%, var(--field)); }
+@media (hover: hover) { .rows li.mine > .row:hover, .rows li.mine > .mrow:hover { background: color-mix(in srgb, var(--marker) 8%, var(--field)); } }
+.al .who a.likely mark { font-weight: 400; opacity: 0.6; }
+.who2 mark { margin: 0; min-width: 58px; }
+.mine-go mark { margin-right: 6px; }
+.pick.ev:has(mark) { box-shadow: inset 4px 0 0 var(--marker); }
+
+/* ---- scouting extras ---- */
+
+.pair button { padding: 0 11px; }
+.row.two .rating small { display: block; margin: 0; font-family: var(--text); font-weight: 400; }
+.here p { margin: 0 0 4px; font-size: 15px; }
+.here p:last-child { margin: 0; }
+.here p:first-child { font-weight: 650; }

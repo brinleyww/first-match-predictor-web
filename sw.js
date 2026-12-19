@@ -1,5 +1,5 @@
 // Keeps the app's own files on the phone so it opens with no signal. Matches are kept by store.js.
-const FILES = ["./", "index.html", "style.css", "app.js", "model.js", "draft.js", "data.js", "store.js", "regions.js", "icon.png", "manifest.webmanifest"];
+const FILES = ["./", "index.html", "style.css", "app.js", "model.js", "draft.js", "data.js", "store.js", "regions.js", "search.js", "icon.png", "manifest.webmanifest"];
 const NAME = "app-1";
 
 self.addEventListener("install", (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
