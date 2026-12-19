@@ -872,25 +872,58 @@ function bracketView(po) {
       right = [pct(r.p), pct(1 - r.p)];
       won = r.p >= 0.5 ? 0 : 1;
     }
-    const inner = `<span class="bname">${title}${r && !r.done ? " <small>to play</small>" : ""}</span>${side("red", r && r.red, a, right[0], won === 0)}${side("blue", r && r.blue, b, right[1], won === 1)}`;
+    const tag = title[0] !== "M" ? "" : lowerSet.has(Number(title.slice(1))) ? "lower bracket" : "upper bracket";
+    const inner = `<span class="bname">${title} <small>${[tag, r && !r.done ? "to play" : ""].filter(Boolean).join(", ")}</small></span>${side("red", r && r.red, a, right[0], won === 0)}${side("blue", r && r.blue, b, right[1], won === 1)}`;
     const mine = r && r.mine ? " mine" : "";
-    return r && r.can ? `<button class="bcard${mine}" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
-      : `<div class="bcard${mine}">${inner}</div>`;
+    return r && r.can ? `<button class="bcard${mine}" data-slot="${title}" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
+      : `<div class="bcard${mine}" data-slot="${title}">${inner}</div>`;
   };
-  const lane = (rounds) => `<div class="bracket">${rounds.map((round) => `<div class="round">${round.map((k) => card(`M${k}`, game(k), slots[k - 1][1], slots[k - 1][2])).join("")}</div>`).join("")}</div>`;
+  const lowerSet = new Set(ROUNDS[n][1].flat());
   // the final: the upper bracket's alliance has to lose twice
   const finals = po.filter((r) => r.m.series > slots.length).sort((x, y) => x.m.id - y.m.id);
   const upper = res[fin[0]], lower = res[fin[1]];
   const wins = (teams) => finals.filter((r) => r.done && teams && (r.m.scores.red.totalPoints > r.m.scores.blue.totalPoints ? r.red : r.blue).join() === teams.join()).length;
   const champ = wins(upper) >= 1 ? upper : wins(lower) >= 2 ? lower : null;
-  const last = finals.length ? finals.map((r, i) => card(finals.length > 1 ? `Final ${i + 1}` : "Final", r)).join("") : card("Final", null, fin[0], fin[1]);
+  const last = finals.length ? finals.map((r, i) => card(finals.length > 1 ? `Final ${i + 1}` : "Final", r, fin[0], fin[1])).join("") : card("Final", null, fin[0], fin[1]);
+  // every line to draw: [from match, to card, which side it arrives on, winner or loser]
+  const links = [];
+  slots.forEach(([name, a, b]) => [a, b].forEach((x, i) => typeof x === "string" && links.push([x.slice(1), name, i, x[0]])));
+  const end = finals.length > 1 ? "Final 1" : "Final";
+  fin.forEach((x, i) => links.push([x.slice(1), end, i, "W"]));
+  if (finals.length > 1) links.push(["Final 1", "Final 2", 0, "W"]);
   return `<div class="block-head"><h2>Playoffs</h2></div>
     ${champ ? `<p class="champ">Winner: <b class="num">${nums(champ)}</b></p>` : ""}
-    <h3 class="lane">Final</h3><div class="bracket"><div class="round">${last}</div></div>
-    <h3 class="lane">Upper bracket</h3>${lane(ROUNDS[n][0])}
-    <h3 class="lane">Lower bracket</h3>${lane(ROUNDS[n][1])}
-    <p class="legend">The upper bracket's alliance has to lose the final twice. Swipe sideways for later rounds.</p>`;
+    <div class="tree" data-links="${esc(JSON.stringify(links))}"><svg aria-hidden="true"></svg>
+      ${slots.map(([name, a, b], k) => card(name, game(k + 1), a, b)).join("")}${last}
+    </div>
+    <p class="legend">Solid line: the winner moves on. Dashed: the loser drops to the lower bracket. The upper bracket's alliance has to lose the final twice.</p>`;
 }
+
+// the lines of the bracket, measured from where the cards ended up
+function drawTree() {
+  const tree = page.querySelector(".tree");
+  if (!tree) return;
+  const svg = tree.querySelector("svg"), box = tree.getBoundingClientRect();
+  const cards = new Map([...tree.querySelectorAll(".bcard")].map((c) => [c.dataset.slot, c]));
+  const y = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 - box.top; };
+  const left = cards.values().next().value.getBoundingClientRect().left - box.left;
+  const right = box.width - left;
+  // winners run down the left, losers down the right, each in the first free lane
+  const lanes = { W: [], L: [] };
+  const paths = JSON.parse(tree.dataset.links).map(([from, to, side, kind]) => {
+    const a = cards.get(from), b = cards.get(to);
+    if (!a || !b) return "";
+    const y1 = y(a), y2 = y(b.querySelectorAll(".side2")[side] || b);
+    let lane = lanes[kind].findIndex((used) => used.every(([s, e]) => y1 > e || y2 < s));
+    if (lane < 0) lane = lanes[kind].push([]) - 1;
+    lanes[kind][lane].push([y1, y2]);
+    const x0 = kind === "W" ? left : right, x = kind === "W" ? left - 9 - lane * 7 : right + 9 + lane * 7;
+    return `<path class="${kind === "W" ? "adv" : "drop"}" d="M${x0} ${y1}H${x}V${y2}H${x0}"/>`;
+  });
+  svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
+  svg.innerHTML = paths.join("");
+}
+window.addEventListener("resize", drawTree);
 
 function scoutMatches() {
   const t = me();
@@ -979,6 +1012,7 @@ function scoutingPage() {
     <div class="seg">${seg}</div>
     <div id="scout">${view === "matches" ? scoutMatches() : view === "picks" ? selection() : scoutTeams()}</div>`;
   wireOpen();
+  drawTree();
   const pickers = { ssort: (v) => settings.set("scoutSort", v), sfilter: (v) => (scoutFilter = v) };
   for (const id in pickers) {
     const el = document.getElementById(id);
@@ -1002,32 +1036,29 @@ function eventPage() {
 
 // ---- region picker ----
 
+let regionPlace = "All";
+
 function regionPage(first) {
-  let place = placeOf((S && S.region) || settings.get("region") || "USWA");
-  const count = (p) => Object.keys(REGIONS).filter((c) => placeOf(c) === p).length;
+  const every = Object.entries(REGIONS);
+  const count = (p) => (p === "All" ? every.length : every.filter(([c]) => placeOf(c) === p).length);
   page.innerHTML = `
     ${first ? `<div class="empty" style="padding-bottom:8px"><h1>Where do you compete?</h1><p>About 2 MB. Works offline after.</p></div>
       <div class="where-row" style="padding-bottom:0"><input id="firstme" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Your team number (optional)" value="${me() || ""}" autocomplete="off" aria-label="Your team number"></div>` : ""}
-    <div class="where-row">
-      <select id="place" aria-label="Country or continent">${PLACES.map((p) => `<option value="${p}"${p === place ? " selected" : ""}>${p} (${count(p)})</option>`).join("")}</select>
-      <input type="search" id="rq" placeholder="Search regions" aria-label="Find a region">
-    </div>
+    <div class="where-row"><input type="search" id="rq" placeholder="Search regions" aria-label="Find a region" autocomplete="off"></div>
+    <div class="places" role="group" aria-label="Show regions in">${["All", ...PLACES].map((p) =>
+      `<button class="chip" data-do="place" data-k="${p}" aria-pressed="${p === regionPlace}">${p === "Latin America and the Caribbean" ? "Latin America" : p}<small>${count(p)}</small></button>`).join("")}</div>
     <div id="regions"></div>`;
   const fill = () => {
     const q = document.getElementById("rq").value.trim().toLowerCase();
-    const every = Object.entries(REGIONS);
     // "wa" finds Washington from its code, "texs" still finds Texas
-    const rows = q ? find(q, every, ([c, n]) => [null, n, `${c} ${c.replace(/^(US|CA)(?=..)/, "")} ${placeOf(c)}`], 30) : every.filter(([c]) => placeOf(c) === place);
+    const rows = q ? find(q, every, ([c, n]) => [null, n, `${c} ${c.replace(/^(US|CA)(?=..)/, "")} ${placeOf(c)}`], 30) : every.filter(([c]) => regionPlace === "All" || placeOf(c) === regionPlace);
     document.getElementById("regions").innerHTML = rows.map(([c, n]) => `<button class="pick" data-region="${c}"${S && c === S.region ? ' aria-current="true"' : ""}>
-      ${q ? bold(n, q) : esc(n)}<small>${q ? esc(placeOf(c)) : c}</small></button>`).join("") || `<p class="legend">No region by that name.</p>`;
+      ${q ? bold(n, q) : esc(n)}<small>${q || regionPlace === "All" ? esc(placeOf(c)) : c}</small></button>`).join("") || `<p class="legend">No region by that name.</p>`;
   };
   fill();
-  document.getElementById("place").addEventListener("change", (e) => {
-    place = e.target.value;
-    document.getElementById("rq").value = "";
-    fill();
-  });
   document.getElementById("rq").addEventListener("input", fill);
+  const on = page.querySelector('.places [aria-pressed="true"]');
+  if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" });
   const mine = document.getElementById("firstme");
   if (mine) mine.addEventListener("input", () => setMe(mine.value) || settings.set("me", null));
 }
@@ -1120,7 +1151,7 @@ document.addEventListener("click", (e) => {
   const team = Number(el.dataset.team);
   const act = el.dataset.do, which = el.dataset.k;
   // these redraw the page, so put the focus back on the button that was pressed
-  if (["scout", "smine", "nfilter", "seat"].includes(act)) setTimeout(() => {
+  if (["scout", "smine", "nfilter", "seat", "place"].includes(act)) setTimeout(() => {
     const again = page.querySelector(`[data-do="${act}"][data-k="${which}"]`);
     if (again) again.focus({ preventScroll: true });
   }, 0);
@@ -1134,6 +1165,7 @@ document.addEventListener("click", (e) => {
       else toast(`${me()} hasn't played in ${REGIONS[S.region]} this season.`);
       break;
     }
+    case "place": regionPlace = el.dataset.k; regionPage(!S); break;
     case "scout": settings.set("scout", el.dataset.k); scoutingPage(); slide("rise"); break;
     case "smine": scoutShow = el.dataset.k; scoutingPage(); break;
     case "loadmatch":

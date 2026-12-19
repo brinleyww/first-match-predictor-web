@@ -552,25 +552,31 @@ mark, .mine .team, .mine .row.free a.team { background: none !important; color: 
 .slot .sitem > b { font-size: 20px; }
 .slot .sitem > span { font-size: 13px; }
 
-/* ---- playoff bracket ---- */
+/* ---- playoff bracket: one column in playing order, lines between the cards ---- */
 
-.lane { margin: 14px 16px 6px; font-size: 13px; font-weight: 600; color: var(--quiet); }
-.bracket { display: flex; gap: 10px; padding: 0 16px 4px; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding-left: 16px; }
-.bracket::-webkit-scrollbar { display: none; }
-.round { flex: none; width: 218px; display: flex; flex-direction: column; justify-content: space-around; gap: 8px; scroll-snap-align: start; }
-.round + .round { position: relative; }
-.bcard { display: grid; row-gap: 4px; width: 100%; padding: 8px 10px 9px; background: var(--deep); border: 1px solid var(--rule); border-radius: 8px; text-align: left; color: inherit; }
+.tree { position: relative; display: grid; gap: 10px; padding: 10px 44px 4px 40px; }
+.tree svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.tree path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.tree .adv { stroke: var(--ink); opacity: 0.75; }
+.tree .drop { stroke: var(--quiet); stroke-dasharray: 3 5; opacity: 0.7; }
+.bcard { position: relative; display: grid; row-gap: 4px; width: 100%; padding: 8px 12px 9px; background: var(--deep); border: 1px solid var(--rule); border-radius: 8px; text-align: left; color: inherit; }
 button.bcard:active { background: var(--field); }
 .bcard.mine { border-color: var(--marker); }
-.bname { font-size: 12px; font-weight: 600; color: var(--quiet); }
-.bname small { font-weight: 400; }
+.bcard[data-slot^="Final"] { border-color: var(--ink); }
+.bname { font-size: 13px; font-weight: 650; }
+.bname small { font-weight: 400; color: var(--quiet); margin-left: 4px; }
 .bcard .side2 { grid-column: 1; }
-.bcard .who2 { gap: 8px; font-size: 18px; }
-.bcard .who2 > * { min-width: 52px; }
+.bcard .who2 { gap: 10px; }
 .bcard .who2 em { min-width: 12px; font-style: normal; font-size: 12px; font-weight: 400; color: var(--quiet); align-self: center; }
-.bcard .who2 mark { min-width: 52px; }
-.bcard .side2 b { font-size: 18px; }
 .from { font-family: var(--text); font-size: 14px; font-weight: 400; }
 .champ { margin: 10px 16px 0; font-size: 15px; }
 .champ b { font-size: 20px; margin-left: 4px; }
 .champ b > * + * { margin-left: 10px; }
+
+/* ---- region picker: where to look, as a row of pills ---- */
+
+.places { display: flex; gap: 6px; padding: 2px 16px 10px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--rule); }
+.places::-webkit-scrollbar { display: none; }
+.places .chip { border-color: var(--quiet); font-size: 15px; font-weight: 550; }
+.places .chip small { margin-left: 6px; font-weight: 400; opacity: 0.7; }
+.places .chip[aria-pressed="true"] { border-color: var(--ink); }
