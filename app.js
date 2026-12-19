@@ -164,7 +164,7 @@ function attachSearch(input, look, pick, none) {
     if (hits.length) box.setAttribute("role", "listbox");
     else box.removeAttribute("role");
     box.innerHTML = hits.map((h, i) => `<button type="button" class="sitem" role="option" id="${box.id}-${i}" data-i="${i}">${h.html}</button>`).join("") || `<p role="status">${none}</p>`;
-    open(!!q);
+    open(!!q && (hits.length > 0 || !!none));
     light();
   };
   const choose = (i) => {
@@ -186,10 +186,10 @@ function attachSearch(input, look, pick, none) {
       if (hits.length) at = (at + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length;
       light();
     } else if (e.key === "Enter") {
-      e.preventDefault();
-      choose(at);
+      if (!box.hidden && hits.length) e.preventDefault();
+      choose(box.hidden ? -1 : at);
     } else if (e.key === "Escape") {
-      input.value = "";
+      if (none) input.value = "";
       open(false);
     }
   });
@@ -322,31 +322,35 @@ function match() {
   const m = matchTeams();
   const side = (name, label) => `
     <div class="side ${name}"><h2>${label}</h2>
-      ${[0, 1].map((i) => `<input inputmode="numeric" pattern="[0-9]*" maxlength="5" id="${name}${i}" value="${esc(m[name][i])}" aria-label="${label} team ${i + 1}" placeholder="Team" enterkeyhint="${name === "blue" && i ? "done" : "next"}" autocomplete="off">
+      ${[0, 1].map((i) => `<div class="slot"><input inputmode="numeric" pattern="[0-9]*" maxlength="5" id="${name}${i}" value="${esc(m[name][i])}" aria-label="${label} team ${i + 1}" placeholder="Team" enterkeyhint="${name === "blue" && i ? "done" : "next"}" autocomplete="off" role="combobox" aria-expanded="false"></div>
         <span class="who" id="${name}${i}who"></span>`).join("")}
     </div>`;
-  page.innerHTML = `<div class="sides">${side("red", "Red")}${side("blue", "Blue")}</div><div id="suggest"></div><div id="result"></div>`;
+  page.innerHTML = `<div class="sides">${side("red", "Red")}${side("blue", "Blue")}</div><div id="result"></div>`;
   const boxes = [...page.querySelectorAll(".side input")];
-  // teams whose number starts with what's typed, to tap instead of finishing the number
-  const suggest = (el) => {
-    const typed = el.value, box = document.getElementById("suggest");
-    const hits = typed && !S.played.has(Number(typed)) ? find(typed, S.ranked, (t) => [t, ""], 5) : [];
-    box.innerHTML = hits.map((t) => `<button class="hit" data-do="fill" data-side="${el.id.slice(0, -1)}" data-i="${el.id.slice(-1)}" data-team="${t}">
-      <b class="num">${t}</b><span>${esc(nameOf(t))}</span></button>`).join("");
-  };
   boxes.forEach((el, k) => {
+    const where = [el.id.slice(0, -1), Number(el.id.slice(-1))];
     el.addEventListener("input", () => {
       const now = matchTeams();
       el.value = el.value.replace(/\D/g, "");
-      now[el.id.slice(0, -1)][Number(el.id.slice(-1))] = el.value;
+      now[where[0]][where[1]] = el.value;
       settings.set("match", now);
-      suggest(el);
       predict();
     });
-    el.addEventListener("focus", () => suggest(el));
+    // matching teams drop down right under the box being typed in
+    attachSearch(el,
+      (q) => (S.played.has(Number(q)) ? [] : find(q, S.ranked, (t) => [t, ""], 5).map((t) => ({ item: t, html: `<b class="num">${bold(t, q)}</b><span>${esc(nameOf(t))}</span>` }))),
+      (t) => {
+        const now = matchTeams();
+        now[where[0]][where[1]] = String(t);
+        settings.set("match", now);
+        match();
+        const next = [...page.querySelectorAll(".side input")].find((x) => !x.value);
+        if (next) next.focus();
+      }, "");
     el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") (boxes[k + 1] || el).focus();
-      if (e.key === "Enter" && !boxes[k + 1]) el.blur();
+      if (e.key !== "Enter" || !el.isConnected) return;
+      if (boxes[k + 1]) boxes[k + 1].focus();
+      else el.blur();
     });
   });
   predict();
@@ -1112,15 +1116,6 @@ document.addEventListener("click", (e) => {
     case "undo": undoPick(); break;
     case "restart": restart(); break;
     case "clear": settings.set("match", { red: ["", ""], blue: ["", ""] }); match(); break;
-    case "fill": {
-      const m = matchTeams();
-      m[el.dataset.side][Number(el.dataset.i)] = String(team);
-      settings.set("match", m);
-      match();
-      const next = [...page.querySelectorAll(".side input")].find((x) => !x.value);
-      if (next) next.focus();
-      break;
-    }
   }
 });
 
