@@ -321,7 +321,10 @@ export function forecast(model, event, pool, seasonMatches, base = null, sims = 
       wonNow: keep.wonNow[i], wonLater: keep.won[i] / keep.rp.length,
     });
   });
-  return { ...summary(pool, ranks, allianceCount(pool.length)), played, left: left.length || null, points };
+  // advancement points each team should get for its quals rank
+  const table = pool.map((_, r) => qualPoints(r + 1, pool.length));
+  const quals = new Map(pool.map((t, i) => [t, ranks.reduce((a, r) => a + table[r[i] - 1], 0) / ranks.length]));
+  return { ...summary(pool, ranks, allianceCount(pool.length)), played, left: left.length || null, points, quals };
 }
 
 // ---- who knows who ----
@@ -524,6 +527,42 @@ export class Board {
   }
 }
 
+// ---- advancement points ----
+
+function erf(x) {
+  let term = x, sum = x;
+  for (let n = 1; n < 60; n++) {
+    term *= -x * x / n;
+    sum += term / (2 * n + 1);
+  }
+  return (2 / Math.sqrt(Math.PI)) * sum;
+}
+
+function erfInv(y) {
+  const a = 0.147, l = Math.log(1 - y * y);
+  const u = 2 / (Math.PI * a) + l / 2;
+  let x = Math.sign(y) * Math.sqrt(Math.sqrt(u * u - l / a) - u);
+  for (let i = 0; i < 4; i++) x -= (erf(x) - y) / ((2 / Math.sqrt(Math.PI)) * Math.exp(-x * x));
+  return x;
+}
+
+// advancement points for finishing quals in `rank` of n teams: 16 for first, down a curve
+export function qualPoints(rank, n) {
+  const alpha = 1.07;
+  return Math.ceil(erfInv((n - 2 * rank + 2) / (alpha * n)) * (7 / erfInv(1 / alpha)) + 9);
+}
+
+// for the captain (x = 0) or a pick of alliance k, counted from 0: 21 minus the alliance or
+// the place in the draft
+export function draftPoints(k, x, n) {
+  if (x <= 1) return 21 - (k + 1);
+  return 21 - ((x - 1) * n + ((x - 1) % 2 === 0 ? k + 1 : n - k));
+}
+
+export const PLACE_POINTS = [40, 20, 10, 5];
+// the lower bracket match whose loser ends up fourth
+export const FOURTH = { 4: "M3", 6: "M8", 8: "M12" };
+
 // ---- playoffs ----
 
 // FIRST double elimination: [[name, a, b]] where a and b are a seed number or "W<match>" /
@@ -548,7 +587,8 @@ export function bracket(n) {
 
 // chance each alliance wins the bracket, given each one's predicted score. In the FTC final
 // the alliance from the upper bracket has to lose twice.
-export function bracketOdds(model, pw, sims, rng) {
+// places: one [first, second, third, fourth] per alliance, counted up over the sims
+export function bracketOdds(model, pw, sims, rng, places = null) {
   const n = pw.length;
   const p = pw.map((a) => pw.map((b) => model.winProb(a - b)));
   const [matches, final] = bracket(n);
@@ -567,6 +607,12 @@ export function bracketOdds(model, pw, sims, rng) {
     if (n > 2) wonI = rng.next() < p[i][j] || rng.next() < p[i][j];
     else wonI = [0, 0, 0].filter(() => rng.next() < p[i][j]).length >= 2;
     wins[wonI ? i : j] += 1;
+    if (places) {
+      places[wonI ? i : j][0] += 1;
+      places[wonI ? j : i][1] += 1;
+      if (matches.length) places[res["L" + matches[matches.length - 1][0]]][2] += 1;
+      if (FOURTH[n]) places[res["L" + FOURTH[n]]][3] += 1;
+    }
   }
   return wins.map((w) => w / sims);
 }
@@ -603,6 +649,7 @@ function ranged(rows, perGroup) {
 //   team               Map team -> [chance it wins the event, low, high]
 //   by                 Map team -> [chance it gets picked by alliance 1, 2, ...]
 //   picked             Map team -> chance it ends up on an alliance as a pick
+//   adv                Map team -> advancement points it should get from [selection, the playoffs]
 export function eventOdds(model, board, { groups = 40, drafts = 10, sims = 25, seed = 1, orders = null } = {}) {
   const strength = strengths(model, board.order);
   const [final, predicted] = board.finish(strength);
@@ -614,17 +661,22 @@ export function eventOdds(model, board, { groups = 40, drafts = 10, sims = 25, s
   const seat = [], team = [];
   const by = teams.map(() => new Float64Array(n));
   const picked = new Float64Array(teams.length);
+  const adv = teams.map(() => new Float64Array(2));
   const one = 1 / (groups * drafts);
   for (let g = 0; g < groups; g++) {
     const s = new Float64Array(n), tm = new Float64Array(teams.length);
     for (let d = 0; d < drafts; d++) {
       const b = orders ? new Board(orders[rng.int(orders.length)], n, board.size - 1, board.style, board.links) : board;
       const al = b.finish(strength, rng)[0];
-      const ch = bracketOdds(model, al.map((a) => power(truth[g], col, a)), sims, rng);
+      const places = al.map(() => new Float64Array(4));
+      const ch = bracketOdds(model, al.map((a) => power(truth[g], col, a)), sims, rng, places);
       al.forEach((a, k) => {
         s[k] += ch[k] / drafts;
+        const finish = places[k].reduce((sum, c, x) => sum + c * PLACE_POINTS[x], 0) / sims;
         a.forEach((t, x) => {
           tm[col.get(t)] += ch[k] / drafts;
+          adv[col.get(t)][0] += one * draftPoints(k, x, al.length);
+          adv[col.get(t)][1] += one * finish;
           if (x) {
             by[col.get(t)][k] += one;
             picked[col.get(t)] += one;
@@ -643,6 +695,7 @@ export function eventOdds(model, board, { groups = 40, drafts = 10, sims = 25, s
     team: new Map(teams.map((t, i) => [t, tr[i]])),
     by: new Map(teams.map((t, i) => [t, Array.from(by[i])])),
     picked: new Map(teams.map((t, i) => [t, picked[i]])),
+    adv: new Map(teams.map((t, i) => [t, Array.from(adv[i])])),
   };
 }
 

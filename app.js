@@ -1,5 +1,5 @@
 import { fetchSeason, fetchTeams, played } from "./data.js";
-import { Board, allianceCount, bracket, captainPlan, eventOdds, finalOrder, forecast, leagueMatches, links, read } from "./draft.js";
+import { Board, FOURTH, PLACE_POINTS, allianceCount, bracket, captainPlan, draftPoints, eventOdds, finalOrder, forecast, leagueMatches, links, qualPoints, read } from "./draft.js";
 import { build, call, plusMinus, scoreRange, winRange } from "./model.js";
 import { PLACES, REGIONS, placeOf } from "./regions.js";
 import { bold, find } from "./search.js";
@@ -62,7 +62,7 @@ async function load(region, refresh = false) {
     for (const [y, src] of [[year, now], [year - 1, last]]) {
       for (const e of [...src.data].sort((x, z) => (x.start < z.start ? 1 : -1))) for (const w of e.awards || []) {
         if (!awards.has(w.teamNumber)) awards.set(w.teamNumber, []);
-        awards.get(w.teamNumber).push({ ...w, event: e.name, season: y });
+        awards.get(w.teamNumber).push({ ...w, event: e.name, code: e.code, season: y });
       }
     }
     S = { region, season: year, when: now.when, awards, events: new Map(now.data.map((e) => [e.code, e])),
@@ -719,18 +719,6 @@ function restart() {
 const marked = (t) => (t === me() ? `<mark>${t}</mark>` : t);
 const span = (lo, hi) => (Math.round(hi * 100) - Math.round(lo * 100) >= 4 ? ` <span class="quiet">(${Math.round(lo * 100)}&ndash;${Math.round(hi * 100)})</span>` : "");
 
-// ranking points: what a team has, and what it should finish quals with
-function rpLine(t) {
-  const p = A.points && A.points.get(t);
-  if (!p) return "";
-  const each = (total, n) => (n ? `, ${(total / n).toFixed(1)} a match` : "");
-  const tail = A.league ? " League meets count." : "";
-  if (p.final) return p.played ? `Ranking points: ${p.now} in ${p.played} matches${each(p.now, p.played)}.${tail}` : "";
-  const lo = Math.round(p.low), hi = Math.round(p.high);
-  const end = `about ${Math.round(p.total)} by the end of quals${lo === hi ? "" : ` (${lo} to ${hi})`}${each(p.total, p.matches)}`;
-  return (p.played ? `Ranking points: ${p.now} after ${p.played} matches, ${end}.` : `Ranking points: ${end}.`) + tail;
-}
-
 // where a team's ranking points come from: results, each bonus, and what's still to come
 const bonusName = (k) => k.replace(/Rp$/, "").replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
 function rpBlock(t) {
@@ -771,6 +759,117 @@ function rpBlock(t) {
     <p class="quiet">${per.toFixed(1)} a match${p.final ? "" : " by the end"}. Seeds go by ranking points a match.${A.league ? " League meets count." : ""}</p></div>`;
 }
 
+// ---- advancement points: what decides who moves on ----
+
+const JUDGED = new Set(["Inspire", "Think", "Connect", "Innovate", "Control", "Motivate", "Design", "Reach", "Sustain"]);
+const awardPoints = (w) => (JUDGED.has(w.type) ? (w.type === "Inspire" ? [60, 30, 15] : [12, 6, 3])[(w.placement || 1) - 1] || 0 : 0);
+const WHATIF = [[0, "No award"], [60, "Inspire, 1st"], [30, "Inspire, 2nd"], [15, "Inspire, 3rd"], [12, "Another award, 1st"], [6, "Another award, 2nd"], [3, "Another award, 3rd"]];
+
+// the real playoffs, once FTCScout has them: Map team -> {seed, x (0 = captain), place, out}
+function playedOff() {
+  if (A.po !== undefined) return A.po;
+  A.po = null;
+  const ms = (A.event.matches || []).filter((m) => m.tournamentLevel !== "Quals" && m.teams && m.teams.length);
+  if (!ms.length) return null;
+  const caps = new Set(ms.flatMap((m) => m.teams.filter((x) => x.allianceRole === "Captain").map((x) => x.teamNumber)));
+  const n = Math.max(A.board ? A.board.alliances.length : allianceCount(A.pool.length), caps.size);
+  if (!ROUNDS[n] || ms.some((m) => !m.series)) return null;
+  const [slots, fin] = bracket(n);
+  const side = (m, c) => m.teams.filter((x) => x.alliance === c)
+    .sort((a, b) => (b.allianceRole === "Captain") - (a.allianceRole === "Captain") || (a.station < b.station ? -1 : 1)).map((x) => x.teamNumber);
+  const key = (list) => [...list].sort((x, y) => x - y).join();
+  const decided = (m) => !!(m.hasBeenPlayed && m.scores && m.scores.red) && m.scores.red.totalPoints !== m.scores.blue.totalPoints;
+  const winner = (m) => (m.scores.red.totalPoints > m.scores.blue.totalPoints ? "Red" : "Blue");
+  const game = (k) => ms.filter((m) => m.series === k).sort((x, y) => x.id - y.id).pop();
+  const al = new Map(), res = {}, losses = new Map();
+  for (const m of ms) {
+    for (const c of ["Red", "Blue"]) if (!al.has(key(side(m, c)))) al.set(key(side(m, c)), { teams: side(m, c), seed: 0 });
+    if (decided(m)) {
+      const lost = key(side(m, winner(m) === "Red" ? "Blue" : "Red"));
+      losses.set(lost, (losses.get(lost) || 0) + 1);
+    }
+  }
+  slots.forEach(([name, a, b], i) => {
+    const m = game(i + 1);
+    if (!m) return;
+    if (typeof a === "number") al.get(key(side(m, "Red"))).seed = a;
+    if (typeof b === "number") al.get(key(side(m, "Blue"))).seed = b;
+    if (!decided(m)) return;
+    res["W" + name] = key(side(m, winner(m)));
+    res["L" + name] = key(side(m, winner(m) === "Red" ? "Blue" : "Red"));
+  });
+  const finals = ms.filter((m) => m.series > slots.length && decided(m));
+  const up = res[fin[0]], low = res[fin[1]];
+  const won = (k) => finals.filter((m) => key(side(m, winner(m))) === k).length;
+  const place = new Map();
+  if (up && low && won(up) >= 1) place.set(up, 1).set(low, 2);
+  else if (up && low && won(low) >= 2) place.set(low, 1).set(up, 2);
+  const third = res["L" + slots[slots.length - 1][0]], fourth = res["L" + FOURTH[n]];
+  if (third) place.set(third, 3);
+  if (fourth) place.set(fourth, 4);
+  const of = new Map();
+  for (const [k, a] of al) a.teams.forEach((t, x) => of.set(t, { seed: a.seed, x, place: place.get(k) || 0, out: place.has(k) || (losses.get(k) || 0) >= 2 }));
+  return (A.po = { n, of });
+}
+
+// Map team -> {rows: [[colour, name, detail, points, predicted]], total, soon, open} at the open event
+function advance() {
+  const code = A.event.code;
+  const iffy = settings.get("whatif", {})[code] || {};
+  const stamp = `${A.log.length}|${JSON.stringify(iffy)}`;
+  if (A.adv && A.advStamp === stamp) return A.adv;
+  const out = (A.adv = new Map());
+  A.advStamp = stamp;
+  const b = A.board;
+  if (!b) return out;
+  const po = playedOff();
+  if (!po) workOut();
+  const here = (t) => (S.awards.get(t) || []).filter((w) => w.code === code && w.season === S.season && awardPoints(w));
+  const posted = A.pool.some((t) => here(t).length);
+  const full = b.turn() === null;
+  const places = ["won the event", "finalist", "3rd place", "4th place"];
+  for (const t of A.pool) {
+    const rows = [];
+    const rank = b.order.indexOf(t) + 1, s = A.ahead && A.ahead.teams.get(t);
+    if (A.ahead) rows.push(["win", "Quals rank", s.low === s.high ? `should finish ${s.low}${ordinal(s.low)}` : `should finish ${s.low}${ordinal(s.low)} to ${s.high}${ordinal(s.high)}`, A.ahead.quals.get(t), true]);
+    else rows.push(["win", "Quals rank", `${rank}${ordinal(rank)} of ${b.order.length}`, qualPoints(rank, b.order.length), false]);
+    let open = false;
+    if (po) {
+      const a = po.of.get(t);
+      rows.push(["b0", "Alliance selection", !a ? "not picked" : a.x ? `picked by alliance ${a.seed || "?"}` : `captain of alliance ${a.seed || "?"}`,
+                 a && a.seed ? draftPoints(a.seed - 1, a.x, po.n) : 0, false]);
+      rows.push(["b1", "Playoffs", !a ? "not in them" : a.place ? places[a.place - 1] : a.out ? "out before the top 4" : "still playing",
+                 a && a.place ? PLACE_POINTS[a.place - 1] : 0, false]);
+      open = !!a && !a.out;
+    } else {
+      const [draft, finish] = A.odds.adv.get(t) || [0, 0];
+      const on = b.where(t);
+      const sure = full || (on !== null && b.alliances[on].length > 1 && !A.ahead);
+      rows.push(["b0", "Alliance selection", !sure ? "predicted" : on === null ? "not picked" : b.alliances[on][0] === t ? `captain of alliance ${on + 1}` : `picked by alliance ${on + 1}`, draft, !sure]);
+      rows.push(["b1", "Playoffs", full && on === null ? "not in them" : "predicted", finish, !(full && on === null)]);
+    }
+    const mine = here(t);
+    if (posted) rows.push(["b2", "Judged awards", mine.map((w) => `${w.type} ${w.placement || 1}${ordinal(w.placement || 1)}`).join(", ") || "none", mine.reduce((x, w) => x + awardPoints(w), 0), false]);
+    else rows.push(["b2", "Judged awards", `<select data-award="${t}" aria-label="An award for ${t}">${WHATIF.map(([v, name]) => `<option value="${v}"${(iffy[t] || 0) === v ? " selected" : ""}>${name}</option>`).join("")}</select>`, iffy[t] || 0, false]);
+    out.set(t, { rows, total: rows.reduce((x, r) => x + r[3], 0), soon: rows.some((r) => r[4]), open, posted, guess: !!iffy[t] });
+  }
+  return out;
+}
+
+const apShort = (a) => (a.soon ? "~" : "") + Math.round(a.total);
+const apTotal = (a) => (a.soon ? `about ${Math.round(a.total)}` : `${Math.round(a.total)}`)
+  + (a.open ? " so far, still in the playoffs" : "") + (a.posted ? "" : a.guess ? ", with the award you picked" : ", before awards");
+
+function apBlock(t) {
+  const a = advance().get(t);
+  if (!a) return "";
+  const sum = a.total || 1;
+  return `<div class="block rp"><h2>Advancement points <small>${apTotal(a)}</small></h2>
+    <div class="rpbar" aria-hidden="true">${a.rows.filter((r) => r[3] > 0).map((r) => `<i class="${r[0]}${r[4] ? " next" : ""}" style="flex:${(r[3] / sum).toFixed(4)}"></i>`).join("")}</div>
+    <table class="rpt">${a.rows.map((r) => `<tr><td><i class="${r[0]}${r[4] ? " next" : ""}"></i>${r[1]}</td><td>${r[2]}</td><td class="num">${r[4] ? "~" : ""}${Math.round(r[3])}</td></tr>`).join("")}</table>
+    <p class="quiet">These decide who moves on to the next level.${a.posted ? "" : " Awards aren't posted yet, so pick one to see what it would add."}</p></div>`;
+}
+
 function yours() {
   const t = me(), b = A.board;
   if (!t) return `<p class="legend">Set your team in Rankings to see your best picks.</p>`;
@@ -786,7 +885,6 @@ function yours() {
   } else {
     lines.push(`${t} is seed ${b.order.indexOf(t) + 1}.`);
   }
-  if (rpLine(t)) lines.push(rpLine(t));
   const [w, lo, hi] = A.odds.team.get(t);
   lines.push(`Wins the event ${pct(w)}${span(lo, hi)}.`);
   const picked = A.odds.picked.get(t);
@@ -804,7 +902,7 @@ function yours() {
         <span class="rating num">${o.win < 0.1 ? (o.win * 100).toFixed(1) + "%" : pct(o.win)}</span>
       </a></li>`).join("") + `</ol>`;
   }
-  return `<div class="block yours">${lines.map((x) => `<p>${x}</p>`).join("")}</div>${options}`;
+  return `<div class="block yours">${lines.map((x) => `<p>${x}</p>`).join("")}</div>${options}${rpBlock(t)}`;
 }
 
 function flagged(t) {
@@ -904,7 +1002,7 @@ function hereBlock(t) {
   const list = (x) => x.map((q) => q.replace("*", "")).join(", ");
   if (f.with.length) lines.push(`With you in ${list(f.with)}.`);
   if (f.against.length) lines.push(`Against you in ${list(f.against)}.`);
-  return (lines.length ? `<div class="block here">${lines.map((x) => `<p>${x}</p>`).join("")}</div>` : "") + rpBlock(t);
+  return (lines.length ? `<div class="block here">${lines.map((x) => `<p>${x}</p>`).join("")}</div>` : "") + apBlock(t);
 }
 // for a match not played yet: who should win, how often, and how far to trust it
 const forecast2 = (p) => `${p >= 0.5 ? "Red" : "Blue"} wins ${pct(Math.max(p, 1 - p))}, ${call(S.model, p, REGIONS[S.region] || S.region)[0].toLowerCase()}`;
@@ -926,28 +1024,19 @@ function scoutTeams() {
   const pool = A.pool;
   if (!pool.length) return `<p class="legend">No team list yet.</p>`;
   const phase = (t, k) => (S.played.has(t) ? S.phases.strength(t)[k] : 0);
-  const by = { rating: (t) => S.model.strength(t), auto: (t) => phase(t, "auto"), tele: (t) => phase(t, "tele"), end: (t) => phase(t, "end") };
-  const names = { rating: "Rating", rp: "Ranking points", auto: "Auto", tele: "Teleop", end: "Endgame", seed: "Seed" };
-  const pts = (t) => (A.points && A.points.get(t)) || null;
-  const rpEnd = (t) => { const p = pts(t); return p ? (p.final ? p.now : p.total) : 0; };
-  by.rp = rpEnd;
-  const live = pool.some((t) => pts(t) && !pts(t).final);
-  const can = (k) => (k !== "seed" || A.board) && (k !== "rp" || pool.some((t) => pts(t) && (pts(t).played || !pts(t).final)));
-  let sort = settings.get("scoutSort", "rating");
+  const adv = advance();
+  const by = { ap: (t) => (adv.get(t) || { total: 0 }).total, rating: (t) => S.model.strength(t), auto: (t) => phase(t, "auto"), tele: (t) => phase(t, "tele"), end: (t) => phase(t, "end") };
+  const names = { ap: "Advancement points", rating: "Rating", auto: "Auto", tele: "Teleop", end: "Endgame", seed: "Seed" };
+  const can = (k) => (k !== "seed" && k !== "ap") || !!A.board;
+  let sort = settings.get("scoutBy", "ap");
   if (!(sort in names) || !can(sort)) sort = "rating";
   if (!showKeys().includes(scoutFilter)) scoutFilter = "all";
   const order = sort === "seed" ? A.board.order.filter((t) => pool.includes(t)) : [...pool].sort((a, b) => by[sort](b) - by[sort](a) || a - b);
   const keep = scoutKeep;
   const rows = order.map((t, i) => [t, i + 1]).filter(([t]) => keep[scoutFilter](t) || isOpen("scout", t));
-  const value = (t) => (sort === "rating" || sort === "seed" ? S.model.strength(t).toFixed(1) : by[sort](t).toFixed(0));
-  // under the number: record and ranking points, with where they should end up while quals are going
-  const under = (t) => {
-    const p = pts(t), rec = tally(facts().get(t));
-    if (!p || (p.final && !p.played)) return rec;
-    if (sort === "rp") return p.final ? rec : [rec, p.played ? `${p.now} now` : ""].filter(Boolean).join(", ");
-    const rp = p.final ? `${p.now} RP` : p.played ? `${p.now} RP, ~${Math.round(p.total)}` : `~${Math.round(p.total)} RP`;
-    return [rec, rp].filter(Boolean).join(", ");
-  };
+  const value = (t) => (sort === "ap" ? apShort(adv.get(t)) : sort === "rating" || sort === "seed" ? S.model.strength(t).toFixed(1) : by[sort](t).toFixed(0));
+  // under the number: record here, and advancement points unless they're the big number
+  const under = (t) => [tally(facts().get(t)), sort !== "ap" && adv.get(t) ? `${apShort(adv.get(t))} AP` : ""].filter(Boolean).join(", ");
   const list = rows.map(([t, place]) => `
     <li id="s${t}" class="${t === me() ? "mine" : ""}${isOpen("scout", t) ? " open" : ""}"><button class="row two" data-do="open" data-in="scout" data-team="${t}" aria-expanded="${isOpen("scout", t)}">
       <span class="place num">${place}</span>
@@ -955,15 +1044,17 @@ function scoutTeams() {
       <span class="name">${esc(nameOf(t))}<small data-snip="${t}" data-none="No notes yet">${snip(t, "No notes yet")}</small></span>
       <span class="rating num">${value(t)}<small>${under(t)}</small></span>
     </button>${dropFor("scout", t)}</li>`).join("");
+  const some = [...adv.values()];
+  const note = !some.length ? "" : [some.some((x) => x.soon) ? "~ is predicted." : "", some.some((x) => !x.posted) ? "Awards aren't counted until they're posted." : ""].filter(Boolean).join(" ");
   return `
     <p class="legend" id="scouted">${scoutedLine()}</p>
     <div class="pickers">
       <label>Sort by<select id="ssort">${Object.keys(names).filter(can).map((k) => `<option value="${k}"${k === sort ? " selected" : ""}>${names[k]}</option>`).join("")}</select></label>
       <label>Show<select id="sfilter">${showKeys().map((k) => `<option value="${k}"${k === scoutFilter ? " selected" : ""}>${showLabel(k)}</option>`).join("")}</select></label>
     </div>
-    <div class="cols"><span>Team</span><span>${sort === "seed" ? "rating" : sort === "rp" && live ? "predicted ranking points" : names[sort].toLowerCase()}</span></div>
+    <div class="cols"><span>Team</span><span>${sort === "seed" ? "rating" : names[sort].toLowerCase()}</span></div>
     ${list ? `<ol class="rows">${list}</ol>` : `<p class="legend">No teams.</p>`}
-    ${live && list ? `<p class="legend">~ is where a team's ranking points should end quals.</p>` : ""}`;
+    ${note && list ? `<p class="legend">AP is advancement points. ${note}</p>` : ""}`;
 }
 
 // which matches sit in which round, by alliance count: [upper bracket rounds, lower bracket rounds]
@@ -1133,7 +1224,8 @@ function scoutMatches() {
       lines.push(`Expect about ${wins.toFixed(1)} more ${wins.toFixed(1) === "1.0" ? "win" : "wins"}.`);
       lines.push(`Next: ${next.label} with ${next[side].find((x) => x !== t)} vs ${next[other].join(" and ")}, ${pct(side === "red" ? next.p : 1 - next.p)} to win.`);
     }
-    if (rpLine(t)) lines.push(rpLine(t));
+    const ap = advance().get(t);
+    if (ap) lines.push(`Advancement points: ${apTotal(ap)}.`);
     about = `<div class="block yours">${lines.map((x) => `<p>${x}</p>`).join("")}</div>`;
   }
   const playoff = all.filter((r) => !r.quals);
@@ -1192,7 +1284,7 @@ function scoutingPage() {
     <div id="scout">${view === "matches" ? scoutMatches() : view === "picks" ? selection() : scoutTeams()}</div>`;
   wireOpen();
   drawTree();
-  const pickers = { ssort: (v) => settings.set("scoutSort", v), sfilter: (v) => (scoutFilter = v) };
+  const pickers = { ssort: (v) => settings.set("scoutBy", v), sfilter: (v) => (scoutFilter = v) };
   for (const id in pickers) {
     const el = document.getElementById(id);
     if (el) el.addEventListener("change", () => { pickers[id](el.value); scoutingPage(); document.getElementById(id).focus({ preventScroll: true }); });
@@ -1313,6 +1405,19 @@ function show() {
     try { if (caret !== null) back.setSelectionRange(caret, caret); } catch { /* number boxes have no caret */ }
   }
 }
+
+// trying an award on a team before the real ones are posted
+document.addEventListener("change", (e) => {
+  const el = e.target.closest("select[data-award]");
+  if (!el || !A) return;
+  const all = settings.get("whatif", {}), mine = all[A.event.code] || {};
+  if (Number(el.value)) mine[el.dataset.award] = Number(el.value);
+  else delete mine[el.dataset.award];
+  if (Object.keys(mine).length) all[A.event.code] = mine;
+  else delete all[A.event.code];
+  settings.set("whatif", all);
+  scoutingPage();
+});
 
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-do], [data-region], [data-event]");

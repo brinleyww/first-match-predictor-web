@@ -673,3 +673,4 @@ button.bcard:active { background: var(--field); }
 .rpt i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; }
 .rp p.quiet { margin: 8px 0 0; font-size: 13px; }
 .block h2 small { margin-left: 6px; font-size: 13px; font-weight: 400; color: var(--quiet); }
+.rpt select { max-width: 100%; padding: 3px 22px 3px 8px; font: inherit; font-size: 13px; color: var(--ink); background-color: var(--field); border: 1px solid var(--rule); border-radius: 6px; }
