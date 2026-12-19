@@ -580,3 +580,8 @@ button.bcard:active { background: var(--field); }
 .places .chip { border-color: var(--quiet); font-size: 15px; font-weight: 550; }
 .places .chip small { margin-left: 6px; font-weight: 400; opacity: 0.7; }
 .places .chip[aria-pressed="true"] { border-color: var(--ink); }
+
+/* with a mouse there's no swiping sideways, so rows of pills wrap onto more lines */
+@media (hover: hover) and (pointer: fine) {
+  .places, .chips, .tags { flex-wrap: wrap; overflow-x: visible; }
+}
