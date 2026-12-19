@@ -557,8 +557,8 @@ mark, .mine .team, .mine .row.free a.team { background: none !important; color: 
 .lane { margin: 16px 16px 0; font-size: 16px; font-weight: 650; }
 .lane small { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--quiet); }
 .tree { position: relative; display: grid; gap: 24px; padding: 10px 10px 4px; }
-.tree svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.tree path { fill: none; stroke: var(--quiet); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.tree > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.tree > svg path { fill: none; stroke: var(--quiet); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .brow { position: relative; display: flex; justify-content: space-around; gap: 6px; }
 .bcard { flex: 0 1 140px; min-width: 0; display: grid; row-gap: 5px; align-content: start; padding: 6px 8px 8px; background: var(--deep); border: 1px solid var(--rule); border-radius: 8px; text-align: left; color: inherit; }
 button.bcard:active { background: var(--field); }
@@ -593,9 +593,27 @@ button.bcard:active { background: var(--field); }
 
 /* ---- lives in the playoff bracket ---- */
 
-.hearts { display: inline-flex; gap: 1px; font-size: 13px; line-height: 1; white-space: nowrap; }
-.hearts span { font-family: "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols", sans-serif; }
-.hearts .on { color: #ff6b8a; }
-.hearts .off { color: var(--quiet); opacity: 0.55; }
-.lane .hearts, .legend .hearts { font-size: 14px; vertical-align: -1px; }
-.lane small .hearts { margin-left: 0; }
+.hearts { display: inline-flex; gap: 2px; vertical-align: -2px; }
+.hearts svg { width: 13px; height: 13px; flex: none; }
+.hearts .on { fill: #ff6b8a; }
+.hearts .gone { fill: #ff6b8a; opacity: 0.8; }
+.hearts .gone polyline { fill: none; stroke: var(--deep); stroke-width: 2.6; stroke-linejoin: miter; }
+.hearts .off { fill: none; stroke: var(--quiet); stroke-width: 2; opacity: 0.6; }
+.lane .hearts svg { width: 15px; height: 15px; }
+.bside.out .bteams { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.lives { list-style: none; margin: 8px 16px 0; padding: 0; }
+.lives li { display: grid; grid-template-columns: 14px auto auto 1fr; column-gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.lives li:last-child { border-bottom: 0; }
+.lives em { font-style: normal; font-size: 13px; color: var(--quiet); text-align: right; }
+.lives li > span.num { display: flex; gap: 10px; font-size: 19px; font-weight: 600; }
+.lives .hearts svg { width: 16px; height: 16px; }
+.lives small { justify-self: end; font-size: 13px; color: var(--quiet); }
+.lives .dead > span.num { color: var(--quiet); font-weight: 500; text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.lives li:first-child small, .lives li small:only-of-type { white-space: nowrap; }
+
+/* ---- predictions for matches not played yet ---- */
+
+.est { font-style: italic; }
+.est::before { content: "~"; font-style: normal; opacity: 0.7; }
+.pline { grid-column: 2; font-size: 13px; color: var(--quiet); }
+.bfoot { font-size: 11px; line-height: 1.3; color: var(--quiet); }

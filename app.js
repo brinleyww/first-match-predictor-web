@@ -785,6 +785,8 @@ function hereBlock(t) {
   if (f.against.length) lines.push(`Against you in ${list(f.against)}.`);
   return lines.length ? `<div class="block here">${lines.map((x) => `<p>${x}</p>`).join("")}</div>` : "";
 }
+// for a match not played yet: who should win, how often, and how far to trust it
+const forecast2 = (p) => `${p >= 0.5 ? "Red" : "Blue"} wins ${pct(Math.max(p, 1 - p))}, ${call(S.model, p, REGIONS[S.region] || S.region)[0].toLowerCase()}`;
 const chip = (act, k, label, on) => `<button class="chip" data-do="${act}" data-k="${k}" aria-pressed="${on}">${label}</button>`;
 
 const SHOW = { all: "All teams", none: "No notes yet", want: "Want", unsure: "Unsure", avoid: "Avoid", with: "Plays with you", against: "Plays against you" };
@@ -862,13 +864,20 @@ function bracketView(po) {
     if (teams) return 2 - po.filter((x) => x.done && x.m.scores.red.totalPoints !== x.m.scores.blue.totalPoints && (!r || x.m.id < r.m.id) && key(lost(x)) === key(teams)).length;
     return typeof from === "number" || (from[0] === "W" && !lowerSet.has(from.slice(1))) ? 2 : 1;
   };
-  const hearts = (k) => `<span class="hearts" role="img" aria-label="${k} ${k === 1 ? "life" : "lives"} left">${'<span class="on">\u2665\uFE0E</span>'.repeat(Math.max(0, k))}${'<span class="off">\u2661\uFE0E</span>'.repeat(Math.max(0, 2 - k))}</span>`;
+  // k hearts left, then one crossed out if it was lost in this very match, then the empty ones
+  const hearts = (k, gone = 0) => {
+    k = Math.max(0, k);
+    const shape = `<path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 2.9 4.5 6.6 4.5c2 0 3.6 1 5.4 3 1.8-2 3.4-3 5.4-3 3.7 0 5.7 3.9 4.2 7.3C19.5 16.4 12 21 12 21z"/>`;
+    const heart = (kind) => `<svg class="${kind}" viewBox="0 0 24 24" aria-hidden="true">${shape}${kind === "gone" ? `<polyline points="12.5,6.5 9.5,10.5 14,13.5 11,21.5"/>` : ""}</svg>`;
+    return `<span class="hearts" role="img" aria-label="${k} ${k === 1 ? "life" : "lives"} left${gone ? ", lost one here" : ""}">${heart("on").repeat(k)}${heart("gone").repeat(gone)}${heart("off").repeat(Math.max(0, 2 - k - gone))}</span>`;
+  };
   // one alliance in a card: its teams one above the other, or where it comes from
-  const side = (c, teams, from, right, won, r) => {
+  const side = (c, teams, from, right, won, r, beaten) => {
     const known = teams || res[from];
     const who = known ? nums(known)
       : `<span class="from">${typeof from === "number" ? `Seed ${from}` : title(from)}</span>`;
-    return `<span class="bside ${c}${won ? " won" : ""}"><i></i><span class="vh">${c}</span><span class="bteams num">${who}</span>${hearts(lives(known, from, r))}<b class="num">${right}</b></span>`;
+    const left = lives(known, from, r) - (beaten ? 1 : 0);
+    return `<span class="bside ${c}${won ? " won" : ""}${beaten && left <= 0 ? " out" : ""}"><i></i><span class="vh">${c}</span><span class="bteams num">${who}</span>${hearts(left, beaten ? 1 : 0)}<b class="num">${right}</b></span>`;
   };
   const card = (name, r, a, b) => {
     let right = ["", ""], won = null;
@@ -877,16 +886,17 @@ function bracketView(po) {
       right = [s.red.totalPoints, s.blue.totalPoints];
       won = right[0] > right[1] ? 0 : right[1] > right[0] ? 1 : null;
     } else if (r && r.p !== null) {
-      right = [pct(r.p), pct(1 - r.p)];
+      right = r.guess.map((x) => `<span class="est">${x}</span>`);
       won = r.p >= 0.5 ? 0 : 1;
     }
     // where a lower bracket match gets the alliances that just lost
     const fell = [a, b].filter((x) => typeof x === "string" && x[0] === "L").map((x) => x.slice(1));
     const tag = name[0] !== "M" ? "" : fell.length === 2 ? `losers of ${fell.join(", ")}` : fell.length ? `+ loser of ${fell[0]}` : [a, b].some((x) => typeof x === "number" && typeof a !== typeof b) ? `seed ${typeof a === "number" ? a : b} joins` : "";
-    const inner = `<span class="bname">${name}<small>${tag}</small></span>${side("red", r && r.red, a, right[0], won === 0, r)}${side("blue", r && r.blue, b, right[1], won === 1, r)}`;
+    const inner = `<span class="bname">${name}<small>${tag}</small></span>${side("red", r && r.red, a, right[0], won === 0, r, !!(r && r.done) && won === 1)}${side("blue", r && r.blue, b, right[1], won === 1, r, !!(r && r.done) && won === 0)}`;
     const cls = `bcard${r && r.mine ? " mine" : ""}`;
-    return r && r.can ? `<button class="${cls}" data-slot="${name}" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
-      : `<div class="${cls}" data-slot="${name}">${inner}</div>`;
+    const foot = r && !r.done && r.p !== null ? `<span class="bfoot">Predicted. ${forecast2(r.p)}.</span>` : "";
+    return r && r.can ? `<button class="${cls}" data-slot="${name}" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}${foot}</button>`
+      : `<div class="${cls}" data-slot="${name}">${inner}${foot}</div>`;
   };
   // the final: the upper bracket's alliance has to lose twice
   const finals = po.filter((r) => r.m.series > slots.length).sort((x, y) => x.m.id - y.m.id);
@@ -904,9 +914,23 @@ function bracketView(po) {
         ${rows.map((row) => `<div class="brow">${row.map((k) => card(`M${k}`, game(k), slots[k - 1][1], slots[k - 1][2])).join("")}</div>`).join("")}
       </div>`;
   };
+  // every alliance at a glance: who's still in and with how many lives
+  const all = new Map();
+  for (const r of po) for (const tm of [r.red, r.blue]) if (!all.has(key(tm))) all.set(key(tm), { teams: tm, seed: 99 });
+  slots.forEach(([, a, b], k) => {
+    const r = game(k + 1);
+    if (r && typeof a === "number") all.get(key(r.red)).seed = a;
+    if (r && typeof b === "number") all.get(key(r.blue)).seed = b;
+  });
+  const table = [...all.values()].sort((x, y) => x.seed - y.seed).map((al) => {
+    const losses = po.filter((x) => x.done && x.m.scores.red.totalPoints !== x.m.scores.blue.totalPoints && key(lost(x)) === key(al.teams)).sort((x, y) => x.m.id - y.m.id);
+    const left = Math.max(0, 2 - losses.length), end = losses[losses.length - 1];
+    const state = champ && key(champ) === key(al.teams) ? "Winner" : left ? "still in" : `out in ${end.m.series > slots.length ? "the Final" : `M${end.m.series}`}`;
+    return `<li class="${al.teams.includes(t) ? "mine " : ""}${left ? "" : "dead"}"><em class="num">${al.seed < 99 ? al.seed : ""}</em><span class="num">${nums(al.teams)}</span>${hearts(left)}<small>${state}</small></li>`;
+  }).join("");
   return `<div class="block-head"><h2>Playoffs</h2></div>
-    ${champ ? `<p class="champ">Winner: <b class="num">${nums(champ)}</b></p>` : ""}
-    <p class="legend">Every alliance has two lives ${hearts(2)} and a loss takes one. Out of lives, out of the event.</p>
+    <h3 class="lane">Lives left</h3>
+    <ol class="lives">${table}</ol>
     ${half("Upper bracket", hearts(2), ROUNDS[n][0])}
     ${half("Lower bracket", hearts(1), ROUNDS[n][1])}
     <h3 class="lane">Final</h3>
@@ -943,6 +967,7 @@ function scoutMatches() {
       const quals = m.tournamentLevel === "Quals";
       return { m, red, blue, done, can, quals, label: quals ? `Q${m.id}` : `P${++playoffs}`,
                counts: !m.teams.some((x) => x.teamNumber === t && x.surrogate), p: !done && can ? winRange(S.model, red, blue)[0] : null,
+               guess: !done && can ? [Math.round(scoreRange(S.model, red)[0]), Math.round(scoreRange(S.model, blue)[0])] : null,
                mine: red.includes(t) ? "red" : blue.includes(t) ? "blue" : null };
     });
   if (!all.length) return `<p class="legend">Schedule isn't out yet.</p>`;
@@ -980,13 +1005,13 @@ function scoutMatches() {
       right.blue = s.blue.totalPoints;
       won = right.red > right.blue ? "red" : right.blue > right.red ? "blue" : null;
     } else if (r.p !== null) {
-      right.red = pct(r.p);
-      right.blue = pct(1 - r.p);
+      right.red = `<span class="est">${r.guess[0]}</span>`;
+      right.blue = `<span class="est">${r.guess[1]}</span>`;
       won = r.p >= 0.5 ? "red" : "blue";
     }
     const label = r.label;
     const line = (c) => `<span class="side2 ${c}${won === c ? " won" : ""}"><i></i><span class="vh">${c}</span><span class="who2 num">${nums(r[c])}</span><b class="num">${right[c]}</b></span>`;
-    const inner = `<span class="place num">${label}${r.done || r.p === null ? "" : "<small>to play</small>"}</span>${line("red")}${line("blue")}`;
+    const inner = `<span class="place num">${label}${r.done || r.p === null ? "" : "<small>to play</small>"}</span>${line("red")}${line("blue")}${r.done || r.p === null ? "" : `<span class="pline">Predicted. ${forecast2(r.p)}.</span>`}`;
     return `<li${r.mine ? ' class="mine"' : ""}>${r.can
       ? `<button class="mrow" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
       : `<div class="mrow">${inner}</div>`}</li>`;
@@ -996,7 +1021,7 @@ function scoutMatches() {
     ${tree}
     ${tree ? `<div class="block-head"><h2>Qualification matches</h2></div>` : ""}
     ${my.length || (left.length && left.length < rows.length) ? `<div class="chips">${chip("smine", "all", `All ${rows.length}`, scoutShow === "all")}${my.length ? chip("smine", "mine", `${t}'s ${rows.filter((r) => r.mine).length}`, scoutShow === "mine") : ""}${left.length && left.length < rows.length ? chip("smine", "left", `To play ${left.length}`, scoutShow === "left") : ""}</div>` : ""}
-    <div class="cols"><span>Match, newest first</span><span>score or win chance</span></div>
+    <div class="cols"><span>Match, newest first</span><span>score</span></div>
     <ol class="rows">${list}</ol>
     <p class="legend">${tree ? "" : playoff.length ? "P is playoffs. " : ""}Tap a match to open it.</p>`;
 }
