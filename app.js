@@ -854,12 +854,21 @@ function bracketView(po) {
   });
   const nums = (list) => list.map((x) => (x === t ? `<mark>${x}</mark>` : `<span>${x}</span>`)).join("");
   const title = (from) => (from === fin[0] ? "Upper bracket winner" : from === fin[1] ? "Lower bracket winner" : `${from[0] === "W" ? "Winner" : "Loser"} of ${from.slice(1)}`);
+  // every alliance has two lives and a loss takes one: hearts show what it has going into a match
+  const key = (teams) => [...teams].sort((x, y) => x - y).join();
+  const lost = (r) => (r.m.scores.red.totalPoints < r.m.scores.blue.totalPoints ? r.red : r.blue);
+  const lowerSet = new Set(ROUNDS[n][1].flat().map((k) => `M${k}`));
+  const lives = (teams, from, r) => {
+    if (teams) return 2 - po.filter((x) => x.done && x.m.scores.red.totalPoints !== x.m.scores.blue.totalPoints && (!r || x.m.id < r.m.id) && key(lost(x)) === key(teams)).length;
+    return typeof from === "number" || (from[0] === "W" && !lowerSet.has(from.slice(1))) ? 2 : 1;
+  };
+  const hearts = (k) => `<span class="hearts" role="img" aria-label="${k} ${k === 1 ? "life" : "lives"} left">${'<span class="on">\u2665\uFE0E</span>'.repeat(Math.max(0, k))}${'<span class="off">\u2661\uFE0E</span>'.repeat(Math.max(0, 2 - k))}</span>`;
   // one alliance in a card: its teams one above the other, or where it comes from
-  const side = (c, teams, from, right, won) => {
+  const side = (c, teams, from, right, won, r) => {
     const known = teams || res[from];
     const who = known ? nums(known)
       : `<span class="from">${typeof from === "number" ? `Seed ${from}` : title(from)}</span>`;
-    return `<span class="bside ${c}${won ? " won" : ""}"><i></i><span class="vh">${c}</span><span class="bteams num">${who}</span><b class="num">${right}</b></span>`;
+    return `<span class="bside ${c}${won ? " won" : ""}"><i></i><span class="vh">${c}</span><span class="bteams num">${who}</span>${hearts(lives(known, from, r))}<b class="num">${right}</b></span>`;
   };
   const card = (name, r, a, b) => {
     let right = ["", ""], won = null;
@@ -872,9 +881,9 @@ function bracketView(po) {
       won = r.p >= 0.5 ? 0 : 1;
     }
     // where a lower bracket match gets the alliances that just lost
-    const lost = [a, b].filter((x) => typeof x === "string" && x[0] === "L").map((x) => x.slice(1));
-    const tag = name[0] !== "M" ? "" : lost.length === 2 ? `losers of ${lost.join(", ")}` : lost.length ? `+ loser of ${lost[0]}` : [a, b].some((x) => typeof x === "number" && typeof a !== typeof b) ? `seed ${typeof a === "number" ? a : b} joins` : "";
-    const inner = `<span class="bname">${name}<small>${tag}</small></span>${side("red", r && r.red, a, right[0], won === 0)}${side("blue", r && r.blue, b, right[1], won === 1)}`;
+    const fell = [a, b].filter((x) => typeof x === "string" && x[0] === "L").map((x) => x.slice(1));
+    const tag = name[0] !== "M" ? "" : fell.length === 2 ? `losers of ${fell.join(", ")}` : fell.length ? `+ loser of ${fell[0]}` : [a, b].some((x) => typeof x === "number" && typeof a !== typeof b) ? `seed ${typeof a === "number" ? a : b} joins` : "";
+    const inner = `<span class="bname">${name}<small>${tag}</small></span>${side("red", r && r.red, a, right[0], won === 0, r)}${side("blue", r && r.blue, b, right[1], won === 1, r)}`;
     const cls = `bcard${r && r.mine ? " mine" : ""}`;
     return r && r.can ? `<button class="${cls}" data-slot="${name}" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
       : `<div class="${cls}" data-slot="${name}">${inner}</div>`;
@@ -897,11 +906,10 @@ function bracketView(po) {
   };
   return `<div class="block-head"><h2>Playoffs</h2></div>
     ${champ ? `<p class="champ">Winner: <b class="num">${nums(champ)}</b></p>` : ""}
-    <p class="legend">Lose once and you drop to the lower bracket. Lose twice and you're out.</p>
-    ${half("Upper bracket", "no losses yet", ROUNDS[n][0])}
-    ${half("Lower bracket", "one loss", ROUNDS[n][1])}
+    <p class="legend">Every alliance has two lives ${hearts(2)} and a loss takes one. Out of lives, out of the event.</p>
+    ${half("Upper bracket", hearts(2), ROUNDS[n][0])}
+    ${half("Lower bracket", hearts(1), ROUNDS[n][1])}
     <h3 class="lane">Final</h3>
-    <p class="legend" style="padding-bottom:0">The upper bracket winner needs 1 win. The lower bracket winner has a loss already, so it needs 2.</p>
     <div class="tree"><div class="brow">${last}</div></div>`;
 }
 

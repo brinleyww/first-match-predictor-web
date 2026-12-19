@@ -566,7 +566,7 @@ button.bcard:active { background: var(--field); }
 .bcard[data-slot^="Final"] { border-color: var(--ink); flex-basis: 170px; }
 .bname { display: flex; align-items: baseline; gap: 6px; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; }
 .bname small { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 400; color: var(--quiet); }
-.bside { display: grid; grid-template-columns: 3px minmax(0, 1fr) auto; column-gap: 6px; align-items: center; color: var(--quiet); }
+.bside { display: grid; grid-template-columns: 3px minmax(0, 1fr) auto auto; column-gap: 5px; align-items: center; color: var(--quiet); }
 .bside i { align-self: stretch; border-radius: 2px; background: var(--red); }
 .bside.blue i { background: var(--blue); }
 .bteams { display: grid; font-size: 16px; font-weight: 500; line-height: 1.12; }
@@ -590,3 +590,12 @@ button.bcard:active { background: var(--field); }
 @media (hover: hover) and (pointer: fine) {
   .places, .chips, .tags { flex-wrap: wrap; overflow-x: visible; }
 }
+
+/* ---- lives in the playoff bracket ---- */
+
+.hearts { display: inline-flex; gap: 1px; font-size: 13px; line-height: 1; white-space: nowrap; }
+.hearts span { font-family: "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols", sans-serif; }
+.hearts .on { color: #ff6b8a; }
+.hearts .off { color: var(--quiet); opacity: 0.55; }
+.lane .hearts, .legend .hearts { font-size: 14px; vertical-align: -1px; }
+.lane small .hearts { margin-left: 0; }
