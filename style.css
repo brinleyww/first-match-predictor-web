@@ -552,26 +552,25 @@ mark, .mine .team, .mine .row.free a.team { background: none !important; color: 
 .slot .sitem > b { font-size: 20px; }
 .slot .sitem > span { font-size: 13px; }
 
-/* ---- playoff bracket: a row per round, narrow cards side by side, lines running down between rows ---- */
+/* ---- playoff bracket: two plain trees, upper and lower, then the final ---- */
 
-.tree { position: relative; display: grid; gap: 26px; padding: 12px 10px 6px; }
+.lane { margin: 16px 16px 0; font-size: 16px; font-weight: 650; }
+.lane small { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--quiet); }
+.tree { position: relative; display: grid; gap: 24px; padding: 10px 10px 4px; }
 .tree svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.tree path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.tree .adv { stroke: var(--ink); opacity: 0.8; }
-.tree .drop { stroke: var(--quiet); stroke-dasharray: 2 5; opacity: 0.75; }
-.brow { position: relative; display: flex; justify-content: center; gap: 6px; }
-.bcard { flex: 0 1 132px; min-width: 0; display: grid; row-gap: 5px; align-content: start; padding: 6px 7px 7px; background: var(--deep); border: 1px solid var(--rule); border-radius: 8px; text-align: left; color: inherit; }
+.tree path { fill: none; stroke: var(--quiet); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.brow { position: relative; display: flex; justify-content: space-around; gap: 6px; }
+.bcard { flex: 0 1 140px; min-width: 0; display: grid; row-gap: 5px; align-content: start; padding: 6px 8px 8px; background: var(--deep); border: 1px solid var(--rule); border-radius: 8px; text-align: left; color: inherit; }
 button.bcard:active { background: var(--field); }
-.bcard.low { border-style: dashed; }
 .bcard.mine { border-color: var(--marker); }
-.bcard[data-slot^="Final"] { border-color: var(--ink); flex-basis: 150px; }
-.bname { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; }
-.bname small { font-weight: 400; color: var(--quiet); margin-left: 2px; }
-.bside { display: grid; grid-template-columns: 3px minmax(0, 1fr) auto; column-gap: 5px; align-items: center; color: var(--quiet); }
+.bcard[data-slot^="Final"] { border-color: var(--ink); flex-basis: 170px; }
+.bname { display: flex; align-items: baseline; gap: 6px; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; }
+.bname small { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 400; color: var(--quiet); }
+.bside { display: grid; grid-template-columns: 3px minmax(0, 1fr) auto; column-gap: 6px; align-items: center; color: var(--quiet); }
 .bside i { align-self: stretch; border-radius: 2px; background: var(--red); }
 .bside.blue i { background: var(--blue); }
-.bteams { display: grid; font-size: 15px; font-weight: 500; line-height: 1.12; }
-.bside b { font-size: 15px; font-weight: 500; }
+.bteams { display: grid; font-size: 16px; font-weight: 500; line-height: 1.12; }
+.bside b { font-size: 16px; font-weight: 500; }
 .bside.won { color: var(--ink); }
 .bside.won .bteams, .bside.won b { font-weight: 700; }
 .from { font-family: var(--text); font-size: 12px; font-weight: 400; line-height: 1.25; }

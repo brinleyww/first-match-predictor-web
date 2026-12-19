@@ -830,10 +830,7 @@ function scoutTeams() {
 }
 
 // which matches sit in which round, by alliance count: [upper bracket rounds, lower bracket rounds]
-const ROUNDS = { 4: [[[1, 2], [4]], [[3], [5]]], 6: [[[1, 2], [3, 4], [7]], [[5, 6], [8], [9]]], 8: [[[1, 2, 3, 4], [7, 8], [11]], [[5, 6], [9, 10], [12], [13]]] };
-
-// which matches are played around the same time, top row first, by alliance count
-const WAVES = { 4: [[1, 2], [3, 4], [5]], 6: [[1, 2], [3, 4], [5, 6], [7, 8], [9]], 8: [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11], [12], [13]] };
+const ROUNDS = { 4: [[[1, 2], [4]], [[3], [5]]], 6: [[[1, 2], [3, 4], [7]], [[5, 6], [8], [9]]], 8: [[[1, 2, 3, 4], [7, 8], [11]], [[5, 6], [10, 9], [12], [13]]] };
 
 // the double elimination bracket from the playoff matches FTCScout has, or "" if they don't fit one
 function bracketView(po) {
@@ -843,7 +840,6 @@ function bracketView(po) {
   if (!ROUNDS[n] || po.some((r) => !r.m.series)) return "";
   const [slots, fin] = bracket(n);
   if (po.some((r) => r.m.series > slots.length + 3)) return "";
-  const lowerSet = new Set(ROUNDS[n][1].flat());
   // a replayed tie has more than one match in its series, the last one decides
   const game = (series) => po.filter((r) => r.m.series === series).sort((x, y) => x.m.id - y.m.id).pop();
   const res = {};
@@ -857,14 +853,15 @@ function bracketView(po) {
     res["L" + name] = redWon ? r.blue : r.red;
   });
   const nums = (list) => list.map((x) => (x === t ? `<mark>${x}</mark>` : `<span>${x}</span>`)).join("");
+  const title = (from) => (from === fin[0] ? "Upper bracket winner" : from === fin[1] ? "Lower bracket winner" : `${from[0] === "W" ? "Winner" : "Loser"} of ${from.slice(1)}`);
   // one alliance in a card: its teams one above the other, or where it comes from
   const side = (c, teams, from, right, won) => {
     const known = teams || res[from];
     const who = known ? nums(known)
-      : `<span class="from">${typeof from === "number" ? `Seed ${from}` : `${from[0] === "W" ? "Winner" : "Loser"} ${from.slice(1)}`}</span>`;
+      : `<span class="from">${typeof from === "number" ? `Seed ${from}` : title(from)}</span>`;
     return `<span class="bside ${c}${won ? " won" : ""}"><i></i><span class="vh">${c}</span><span class="bteams num">${who}</span><b class="num">${right}</b></span>`;
   };
-  const card = (title, r, a, b) => {
+  const card = (name, r, a, b) => {
     let right = ["", ""], won = null;
     if (r && r.done) {
       const s = r.m.scores;
@@ -874,11 +871,13 @@ function bracketView(po) {
       right = [pct(r.p), pct(1 - r.p)];
       won = r.p >= 0.5 ? 0 : 1;
     }
-    const tag = title[0] !== "M" ? "" : lowerSet.has(Number(title.slice(1))) ? "lower" : "upper";
-    const inner = `<span class="bname">${title} <small>${tag}</small></span>${side("red", r && r.red, a, right[0], won === 0)}${side("blue", r && r.blue, b, right[1], won === 1)}`;
-    const cls = `bcard${r && r.mine ? " mine" : ""}${tag === "lower" ? " low" : ""}`;
-    return r && r.can ? `<button class="${cls}" data-slot="${title}" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
-      : `<div class="${cls}" data-slot="${title}">${inner}</div>`;
+    // where a lower bracket match gets the alliances that just lost
+    const lost = [a, b].filter((x) => typeof x === "string" && x[0] === "L").map((x) => x.slice(1));
+    const tag = name[0] !== "M" ? "" : lost.length === 2 ? `losers of ${lost.join(", ")}` : lost.length ? `+ loser of ${lost[0]}` : [a, b].some((x) => typeof x === "number" && typeof a !== typeof b) ? `seed ${typeof a === "number" ? a : b} joins` : "";
+    const inner = `<span class="bname">${name}<small>${tag}</small></span>${side("red", r && r.red, a, right[0], won === 0)}${side("blue", r && r.blue, b, right[1], won === 1)}`;
+    const cls = `bcard${r && r.mine ? " mine" : ""}`;
+    return r && r.can ? `<button class="${cls}" data-slot="${name}" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
+      : `<div class="${cls}" data-slot="${name}">${inner}</div>`;
   };
   // the final: the upper bracket's alliance has to lose twice
   const finals = po.filter((r) => r.m.series > slots.length).sort((x, y) => x.m.id - y.m.id);
@@ -886,38 +885,39 @@ function bracketView(po) {
   const wins = (teams) => finals.filter((r) => r.done && teams && (r.m.scores.red.totalPoints > r.m.scores.blue.totalPoints ? r.red : r.blue).join() === teams.join()).length;
   const champ = wins(upper) >= 1 ? upper : wins(lower) >= 2 ? lower : null;
   const last = finals.length ? finals.map((r, i) => card(finals.length > 1 ? `Final ${i + 1}` : "Final", r, fin[0], fin[1])).join("") : card("Final", null, fin[0], fin[1]);
-  // every line to draw: [from match, to card, which side it arrives on, winner or loser]
-  const links = [];
-  slots.forEach(([name, a, b]) => [a, b].forEach((x, i) => typeof x === "string" && links.push([x.slice(1), name, i, x[0]])));
-  fin.forEach((x, i) => links.push([x.slice(1), finals.length > 1 ? "Final 1" : "Final", i, "W"]));
+  // each half is its own tree: a line only ever joins a match to the one its winner plays next
+  const half = (heading, note, rows) => {
+    const inside = new Set(rows.flat().map((k) => `M${k}`));
+    const links = slots.filter(([name]) => inside.has(name)).flatMap(([name, a, b]) =>
+      [a, b].filter((x) => typeof x === "string" && x[0] === "W" && inside.has(x.slice(1))).map((x) => [x.slice(1), name]));
+    return `<h3 class="lane">${heading}<small>${note}</small></h3>
+      <div class="tree" data-links="${esc(JSON.stringify(links))}"><svg aria-hidden="true"></svg>
+        ${rows.map((row) => `<div class="brow">${row.map((k) => card(`M${k}`, game(k), slots[k - 1][1], slots[k - 1][2])).join("")}</div>`).join("")}
+      </div>`;
+  };
   return `<div class="block-head"><h2>Playoffs</h2></div>
     ${champ ? `<p class="champ">Winner: <b class="num">${nums(champ)}</b></p>` : ""}
-    <div class="tree" data-links="${esc(JSON.stringify(links))}"><svg aria-hidden="true"></svg>
-      ${WAVES[n].map((row) => `<div class="brow">${row.map((k) => card(`M${k}`, game(k), slots[k - 1][1], slots[k - 1][2])).join("")}</div>`).join("")}
-      <div class="brow">${last}</div>
-    </div>
-    <p class="legend">Solid line: winner moves on. Dashed: loser drops to the lower bracket. The upper bracket's alliance has to lose the final twice.</p>`;
+    <p class="legend">Lose once and you drop to the lower bracket. Lose twice and you're out.</p>
+    ${half("Upper bracket", "no losses yet", ROUNDS[n][0])}
+    ${half("Lower bracket", "one loss", ROUNDS[n][1])}
+    <h3 class="lane">Final<small>the upper bracket winner has to lose twice</small></h3>
+    <div class="tree"><div class="brow">${last}</div></div>`;
 }
 
-// the lines of the bracket, measured from where the cards ended up. They run behind the cards.
+// the lines of each tree, measured from where the cards ended up
 function drawTree() {
-  const tree = page.querySelector(".tree");
-  if (!tree) return;
-  const svg = tree.querySelector("svg"), box = tree.getBoundingClientRect();
-  const cards = new Map([...tree.querySelectorAll(".bcard")].map((c) => [c.dataset.slot, c.getBoundingClientRect()]));
-  const turns = new Map(); // how many lines already bend in the gap above a row, to keep them apart
-  const paths = JSON.parse(tree.dataset.links).map(([from, to, side, kind]) => {
-    const a = cards.get(from), b = cards.get(to);
-    if (!a || !b) return "";
-    const x1 = a.left - box.left + a.width * (kind === "W" ? 0.38 : 0.62), y1 = a.bottom - box.top;
-    const x2 = b.left - box.left + b.width * (side ? 0.68 : 0.32), y2 = b.top - box.top;
-    const used = turns.get(Math.round(y2)) || 0;
-    turns.set(Math.round(y2), used + 1);
-    const bend = y2 - 6 - (used % 4) * 4;
-    return `<path class="${kind === "W" ? "adv" : "drop"}" d="M${x1} ${y1}V${bend}H${x2}V${y2}"/>`;
-  });
-  svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
-  svg.innerHTML = paths.join("");
+  for (const tree of page.querySelectorAll(".tree[data-links]")) {
+    const svg = tree.querySelector("svg"), box = tree.getBoundingClientRect();
+    const cards = new Map([...tree.querySelectorAll(".bcard")].map((c) => [c.dataset.slot, c.getBoundingClientRect()]));
+    svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
+    svg.innerHTML = JSON.parse(tree.dataset.links).map(([from, to]) => {
+      const a = cards.get(from), b = cards.get(to);
+      if (!a || !b) return "";
+      const x1 = a.left - box.left + a.width / 2, y1 = a.bottom - box.top;
+      const x2 = b.left - box.left + b.width / 2, y2 = b.top - box.top;
+      return `<path d="M${x1} ${y1}V${(y1 + y2) / 2}H${x2}V${y2}"/>`;
+    }).join("");
+  }
 }
 window.addEventListener("resize", drawTree);
 
