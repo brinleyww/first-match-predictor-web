@@ -859,29 +859,43 @@ function scoutTeams() {
   if (!pool.length) return `<p class="legend">No team list yet.</p>`;
   const phase = (t, k) => (S.played.has(t) ? S.phases.strength(t)[k] : 0);
   const by = { rating: (t) => S.model.strength(t), auto: (t) => phase(t, "auto"), tele: (t) => phase(t, "tele"), end: (t) => phase(t, "end") };
-  const names = { rating: "Rating", auto: "Auto", tele: "Teleop", end: "Endgame", seed: "Seed" };
+  const names = { rating: "Rating", rp: "Ranking points", auto: "Auto", tele: "Teleop", end: "Endgame", seed: "Seed" };
+  const pts = (t) => (A.points && A.points.get(t)) || null;
+  const rpEnd = (t) => { const p = pts(t); return p ? (p.final ? p.now : p.total) : 0; };
+  by.rp = rpEnd;
+  const live = pool.some((t) => pts(t) && !pts(t).final);
+  const can = (k) => (k !== "seed" || A.board) && (k !== "rp" || pool.some((t) => pts(t) && (pts(t).played || !pts(t).final)));
   let sort = settings.get("scoutSort", "rating");
-  if (!(sort in names) || (sort === "seed" && !A.board)) sort = "rating";
+  if (!(sort in names) || !can(sort)) sort = "rating";
   if (!showKeys().includes(scoutFilter)) scoutFilter = "all";
   const order = sort === "seed" ? A.board.order.filter((t) => pool.includes(t)) : [...pool].sort((a, b) => by[sort](b) - by[sort](a) || a - b);
   const keep = scoutKeep;
   const rows = order.map((t, i) => [t, i + 1]).filter(([t]) => keep[scoutFilter](t) || isOpen("scout", t));
   const value = (t) => (sort === "rating" || sort === "seed" ? S.model.strength(t).toFixed(1) : by[sort](t).toFixed(0));
+  // under the number: record and ranking points, with where they should end up while quals are going
+  const under = (t) => {
+    const p = pts(t), rec = tally(facts().get(t));
+    if (!p || (p.final && !p.played)) return rec;
+    if (sort === "rp") return p.final ? rec : [rec, p.played ? `${p.now} now` : ""].filter(Boolean).join(", ");
+    const rp = p.final ? `${p.now} RP` : p.played ? `${p.now} RP, ~${Math.round(p.total)}` : `~${Math.round(p.total)} RP`;
+    return [rec, rp].filter(Boolean).join(", ");
+  };
   const list = rows.map(([t, place]) => `
     <li id="s${t}" class="${t === me() ? "mine" : ""}${isOpen("scout", t) ? " open" : ""}"><button class="row two" data-do="open" data-in="scout" data-team="${t}" aria-expanded="${isOpen("scout", t)}">
       <span class="place num">${place}</span>
       <span class="team num">${t}</span>
       <span class="name">${esc(nameOf(t))}<small data-snip="${t}" data-none="No notes yet">${snip(t, "No notes yet")}</small></span>
-      <span class="rating num">${value(t)}<small>${tally(facts().get(t))}</small></span>
+      <span class="rating num">${value(t)}<small>${under(t)}</small></span>
     </button>${dropFor("scout", t)}</li>`).join("");
   return `
     <p class="legend" id="scouted">${scoutedLine()}</p>
     <div class="pickers">
-      <label>Sort by<select id="ssort">${Object.keys(names).filter((k) => k !== "seed" || A.board).map((k) => `<option value="${k}"${k === sort ? " selected" : ""}>${names[k]}</option>`).join("")}</select></label>
+      <label>Sort by<select id="ssort">${Object.keys(names).filter(can).map((k) => `<option value="${k}"${k === sort ? " selected" : ""}>${names[k]}</option>`).join("")}</select></label>
       <label>Show<select id="sfilter">${showKeys().map((k) => `<option value="${k}"${k === scoutFilter ? " selected" : ""}>${showLabel(k)}</option>`).join("")}</select></label>
     </div>
-    <div class="cols"><span>Team</span><span>${sort === "seed" ? "rating" : names[sort].toLowerCase()}</span></div>
-    ${list ? `<ol class="rows">${list}</ol>` : `<p class="legend">No teams.</p>`}`;
+    <div class="cols"><span>Team</span><span>${sort === "seed" ? "rating" : sort === "rp" && live ? "predicted ranking points" : names[sort].toLowerCase()}</span></div>
+    ${list ? `<ol class="rows">${list}</ol>` : `<p class="legend">No teams.</p>`}
+    ${live && list ? `<p class="legend">~ is where a team's ranking points should end quals.</p>` : ""}`;
 }
 
 // which matches sit in which round, by alliance count: [upper bracket rounds, lower bracket rounds]
