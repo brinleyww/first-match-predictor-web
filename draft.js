@@ -86,7 +86,7 @@ export function allianceCount(teams) {
 }
 
 // Quals matches split up:
-//   done   Map team -> [[ranking points, score without penalties]] for the played ones
+//   done   Map team -> [[ranking points, score without penalties, points for the result, bonus names]] for the played ones
 //   left   [[red teams, blue teams, Set of teams it counts for]] still to play
 //   bonus  [[score without penalties, bonus ranking points]] of every alliance that played
 export function read(matches) {
@@ -97,14 +97,16 @@ export function read(matches) {
     const s = m.scores;
     if (m.hasBeenPlayed && s && s.red) {
       for (const [c, mine, them] of [["Red", s.red, s.blue], ["Blue", s.blue, s.red]]) {
-        const extra = Object.keys(mine).filter((k) => k.endsWith("Rp") && mine[k]).length;
-        const rp = (mine.totalPoints > them.totalPoints ? 3 : mine.totalPoints === them.totalPoints ? 1 : 0) + extra;
+        const names = Object.keys(mine).filter((k) => k.endsWith("Rp") && mine[k]);
+        const extra = names.length;
+        const won = mine.totalPoints > them.totalPoints ? 3 : mine.totalPoints === them.totalPoints ? 1 : 0;
+        const rp = won + extra;
         const pts = mine.totalPointsNp ?? mine.totalPoints;
         bonus.push([pts, extra]);
         for (const t of side[c]) {
           if (t.surrogate) continue;
           if (!done.has(t.teamNumber)) done.set(t.teamNumber, []);
-          done.get(t.teamNumber).push([rp, pts]);
+          done.get(t.teamNumber).push([rp, pts, won, names]);
         }
       }
     } else if (!m.hasBeenPlayed && side.Red.length === side.Blue.length && side.Red.length > 0) {
@@ -176,19 +178,20 @@ export function simulate(model, teams, done, left, bonus = [], base = null, sims
   const k = teams.length;
   const col = new Map(teams.map((t, i) => [t, i]));
   const rng = random(seed);
-  const rp0 = new Float64Array(k), pts0 = new Float64Array(k), n0 = new Float64Array(k);
+  const rp0 = new Float64Array(k), pts0 = new Float64Array(k), n0 = new Float64Array(k), won0 = new Float64Array(k);
   for (const src of [base || new Map(), done]) {
     for (const [t, ms] of src) {
       const i = col.get(t);
       if (i === undefined) continue;
-      for (const [r, p] of ms) {
+      for (const [r, p, w] of ms) {
         rp0[i] += r;
         pts0[i] += p;
+        won0[i] += w || 0;
       }
       n0[i] += ms.length;
     }
   }
-  if (keep) Object.assign(keep, { now: Array.from(rp0), played: Array.from(n0), rp: [], n: [] });
+  if (keep) Object.assign(keep, { now: Array.from(rp0), played: Array.from(n0), wonNow: Array.from(won0), won: new Float64Array(k), rp: [], n: [] });
   const noise = model.varianceFit()[1];
   const b = [...bonus].sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   const bScore = b.map((x) => x[0]);
@@ -215,7 +218,8 @@ export function simulate(model, teams, done, left, bonus = [], base = null, sims
           return Math.max(Math.round(mu + noise * rng.normal()), 0);
         });
         [red, blue].forEach((side, x) => {
-          let got = score[x] > score[1 - x] ? 3 : score[x] === score[1 - x] ? 1 : 0;
+          const result = score[x] > score[1 - x] ? 3 : score[x] === score[1 - x] ? 1 : 0;
+          let got = result;
           if (b.length >= MIN_BONUS) {
             const near = lowerBound(bScore, score[x]) + rng.int(2 * width + 1) - width;
             got += b[Math.min(Math.max(near, 0), b.length - 1)][1];
@@ -224,6 +228,7 @@ export function simulate(model, teams, done, left, bonus = [], base = null, sims
             const i = col.get(t);
             if (i === undefined || !counts.has(t)) continue;
             rp[i] += got;
+            if (keep) keep.won[i] += result;
             pts[i] += score[x];
             played[i] += 1;
           }
@@ -304,7 +309,8 @@ export function forecast(model, event, pool, seasonMatches, base = null, sims = 
   }
   const keep = {};
   const ranks = simulate(model, pool, done, left, bonus, base, sims, 1, schedules, keep);
-  // ranking points: Map team -> {now, played, total, low, high (4 times out of 5), matches by the end}
+  // ranking points: Map team -> {now, played, total, low, high (4 times out of 5), matches by the end,
+  // wonNow, wonLater: the part of now and of what's still to come that is for winning}
   const points = new Map();
   pool.forEach((t, i) => {
     const all = keep.rp.map((r) => r[i]).sort((a, b) => a - b);
@@ -312,6 +318,7 @@ export function forecast(model, event, pool, seasonMatches, base = null, sims = 
       now: keep.now[i], played: keep.played[i],
       total: all.reduce((a, b) => a + b, 0) / all.length, low: percentile(all, 0.1), high: percentile(all, 0.9),
       matches: keep.n.reduce((a, r) => a + r[i], 0) / keep.n.length,
+      wonNow: keep.wonNow[i], wonLater: keep.won[i] / keep.rp.length,
     });
   });
   return { ...summary(pool, ranks, allianceCount(pool.length)), played, left: left.length || null, points };

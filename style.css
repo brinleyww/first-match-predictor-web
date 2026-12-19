@@ -642,9 +642,34 @@ button.bcard:active { background: var(--field); }
 
 /* ---- awards a team has won ---- */
 
-.awards { list-style: none; margin: 0; padding: 0; }
-.awards li { display: grid; padding: 7px 0; border-bottom: 1px solid var(--rule); }
-.awards li:last-child { border-bottom: 0; }
-.awards b { font-weight: 600; }
-.awards span { font-size: 13px; color: var(--quiet); }
+.awards, .awards ul { list-style: none; margin: 0; padding: 0; }
+.awards > li { padding: 8px 0 4px; border-top: 1px solid var(--rule); }
+.awards > li:first-child { border-top: 0; padding-top: 0; }
+.rows .awards li { border-bottom: 0; }
+.rows .awards > li { border-top: 1px solid var(--rule); }
+.rows .awards > li:first-child { border-top: 0; }
+.awards h3 { margin: 0 0 4px; font-size: 13px; font-weight: 400; color: var(--quiet); }
+.awards ul li { display: grid; grid-template-columns: 40px 1fr; column-gap: 8px; align-items: baseline; padding: 3px 0; }
+.awards ul li > span { font-size: 14px; font-weight: 600; color: var(--quiet); }
+.awards ul li.top > span { color: var(--ink); }
+.awards b { font-weight: 600; grid-column: 2; }
+.awards ul small { grid-column: 2; font-size: 13px; color: var(--quiet); }
+.more summary { padding: 10px 0 2px; font-size: 14px; color: var(--quiet); cursor: pointer; }
+.more[open] summary { margin-bottom: 6px; }
+
+.rpbar { display: flex; gap: 2px; height: 10px; margin: 2px 0 10px; }
+.rpbar i { min-width: 2px; border-radius: 2px; }
+.rp i.win { background: var(--ink); }
+.rp i.tie { background: var(--quiet); }
+.rp i.b0 { background: #5fb3a3; }
+.rp i.b1 { background: #a98be0; }
+.rp i.b2 { background: #df9f5c; }
+.rp i.next { opacity: 0.45; }
+.rp i.bx { background: repeating-linear-gradient(45deg, var(--ink) 0 2px, transparent 2px 4px); }
+.rpt { width: 100%; border-collapse: collapse; font-size: 15px; }
+.rpt td { padding: 3px 0; vertical-align: baseline; }
+.rpt td:nth-child(2) { color: var(--quiet); font-size: 13px; padding-left: 10px; }
+.rpt td:last-child { text-align: right; font-weight: 600; font-size: 17px; }
+.rpt i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; }
+.rp p.quiet { margin: 8px 0 0; font-size: 13px; }
 .block h2 small { margin-left: 6px; font-size: 13px; font-weight: 400; color: var(--quiet); }

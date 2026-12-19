@@ -401,18 +401,43 @@ function noteBlock(t, rows = 3) {
 // everything about a team under its name: numbers, buttons, notes and its last matches
 const AWARDS = { Winner: "Winning alliance", Finalist: "Finalist alliance", TopRanked: "Top ranked", JudgesChoice: "Judges' Choice", DivisionWinner: "Division winner",
   DivisionFinalist: "Division finalist", ConferenceFinalist: "Conference finalist", DeansListWinner: "Dean's List winner", DeansListFinalist: "Dean's List finalist", DeansListSemiFinalist: "Dean's List semifinalist" };
-function awardName(w) {
-  if (w.type === "Winner" || w.type === "Finalist") return `${AWARDS[w.type]}, ${w.placement === 1 ? "captain" : w.placement === 2 ? "first pick" : "second pick"}`;
-  if (AWARDS[w.type]) return AWARDS[w.type] + (w.personName ? `, ${esc(w.personName)}` : "");
-  return `${w.type}${w.placement > 1 ? `, ${w.placement}${ordinal(w.placement)} place` : ""}`;
+const ABOUT = { Inspire: "best all-round team", Think: "engineering portfolio", Connect: "work with the STEM community", Innovate: "inventive robot design",
+  Control: "sensors and software", Motivate: "team spirit and outreach", Design: "well designed robot", Reach: "bringing new people into FIRST",
+  Sustain: "keeping the team going", Promote: "video about FIRST", Compass: "outstanding mentor", JudgesChoice: "picked by the judges", TopRanked: "first after quals" };
+const onField = (w) => w.type === "Winner" || w.type === "Finalist" || w.type.startsWith("Division") || w.type === "ConferenceFinalist";
+const judged = (w) => !onField(w) && w.type !== "TopRanked" && !w.type.startsWith("DeansList");
+// [tag, name, what it's for]
+function awardRow(w) {
+  if (w.type === "Winner" || w.type === "Finalist") {
+    return [w.type === "Winner" ? "Won" : "Final", AWARDS[w.type], w.placement === 1 ? "as captain" : w.placement === 2 ? "as first pick" : "as second pick"];
+  }
+  if (AWARDS[w.type]) return ["", AWARDS[w.type], w.personName ? esc(w.personName) : ABOUT[w.type] || ""];
+  return [`${w.placement || 1}${ordinal(w.placement || 1)}`, `${w.type} Award`, ABOUT[w.type] || ""];
 }
-// what a team has won this season and last, newest first
-function awardBlock(t, limit) {
+// what a team has won this season and last, by event, newest first
+function awardBlock(t, events) {
   const all = S.awards.get(t) || [];
   if (!all.length) return "";
-  const shown = all.slice(0, limit);
-  return `<div class="block"><h2>Awards${all.length > shown.length ? ` <small>${shown.length} of ${all.length}</small>` : ""}</h2><ul class="awards">${shown.map((w) =>
-    `<li><b>${awardName(w)}</b><span>${esc(w.event)}${w.season === S.season ? "" : `, ${w.season} season`}</span></li>`).join("")}</ul></div>`;
+  const groups = [];
+  for (const w of all) {
+    const g = groups[groups.length - 1];
+    if (g && g.event === w.event && g.season === w.season) g.list.push(w);
+    else groups.push({ event: w.event, season: w.season, list: [w] });
+  }
+  const rank = (w) => (w.type === "Winner" ? 0 : w.type === "Finalist" ? 1 : onField(w) ? 2 : w.type === "TopRanked" ? 3 : judged(w) ? 4 + (w.placement || 1) : 20);
+  const n = (f) => all.filter(f).length;
+  const say = (k, one, many) => (k ? `${k} ${k === 1 ? one : many}` : "");
+  const sums = [say(n((w) => w.type === "Winner"), "event win", "event wins"), say(n((w) => w.type === "Finalist"), "final", "finals"),
+    say(n((w) => judged(w) && (w.placement || 1) === 1), "judged award", "judged awards")].filter(Boolean);
+  const group = (g) => `<li><h3>${esc(g.event)}${g.season === S.season ? "" : ` <small>${g.season} season</small>`}</h3><ul>${
+    [...g.list].sort((a, b) => rank(a) - rank(b)).map((w) => {
+      const [tag, name, about] = awardRow(w);
+      return `<li${tag === "Won" || tag === "1st" ? ' class="top"' : ""}><span class="num">${tag}</span><b>${name}</b>${about ? `<small>${about}</small>` : ""}</li>`;
+    }).join("")}</ul></li>`;
+  const first = groups.slice(0, events), rest = groups.slice(events);
+  return `<div class="block"><h2>Awards${sums.length ? ` <small>${sums.join(", ")}</small>` : ""}</h2>
+    <ul class="awards">${first.map(group).join("")}</ul>
+    ${rest.length ? `<details class="more"><summary>${rest.length} more ${rest.length === 1 ? "event" : "events"}</summary><ul class="awards">${rest.map(group).join("")}</ul></details>` : ""}</div>`;
 }
 
 function teamBody(t, limit) {
@@ -447,7 +472,7 @@ function teamBody(t, limit) {
       <button class="plain" data-do="tomatch" data-team="${t}">Put in a match</button>
     </div>`}
     ${noteBlock(t, limit < 15 ? 2 : 3)}
-    ${awardBlock(t, limit < 15 ? 4 : 50)}
+    ${awardBlock(t, limit < 15 ? 2 : 50)}
     ${rows ? `<div class="block"><h2>${n > limit ? `Last ${limit} of ${n} matches` : "Matches"}</h2><table class="played">${rows}</table></div>` : ""}
     ${limit < 15 ? `<div class="links"><button data-do="tomatch" data-team="${t}">Put in a match</button><a href="#team/${t}">Open full page</a></div>` : ""}`;
 }
@@ -628,6 +653,7 @@ function openEvent(code) {
       : `Seeds predicted: ${ahead.played} quals played, ${ahead.left} to go.`;
   } else {
     const done = read(event.matches || []).done;
+    A.counted = [base, done];
     A.points = new Map(pool.map((t) => {
       const ms = [...((base && base.get(t)) || []), ...(done.get(t) || [])];
       return [t, { now: ms.reduce((x, m) => x + m[0], 0), played: ms.length, final: true }];
@@ -643,7 +669,10 @@ function openEvent(code) {
     board.pick(team, k);
     A.log.push([team, k]);
   }
-  if (ahead) A.points = ahead.points;
+  if (ahead) {
+    A.points = ahead.points;
+    A.counted = [base, read(event.matches || []).done];
+  }
   A.league = !!base;
   Object.assign(A, { board, ahead, source });
 }
@@ -700,6 +729,46 @@ function rpLine(t) {
   const lo = Math.round(p.low), hi = Math.round(p.high);
   const end = `about ${Math.round(p.total)} by the end of quals${lo === hi ? "" : ` (${lo} to ${hi})`}${each(p.total, p.matches)}`;
   return (p.played ? `Ranking points: ${p.now} after ${p.played} matches, ${end}.` : `Ranking points: ${end}.`) + tail;
+}
+
+// where a team's ranking points come from: results, each bonus, and what's still to come
+const bonusName = (k) => k.replace(/Rp$/, "").replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
+function rpBlock(t) {
+  const p = A.points && A.points.get(t);
+  if (!p || (p.final && !p.played)) return "";
+  const ms = (A.counted || []).flatMap((src) => (src && src.get(t)) || []);
+  const count = (f) => ms.filter(f).length;
+  const wins = count((m) => m[2] === 3), ties = count((m) => m[2] === 1);
+  const keys = [...new Set(ms.flatMap((m) => m[3] || []))].sort();
+  // one colour per bonus across the whole event
+  A.bonuses ||= [...new Set((A.counted || []).flatMap((src) => (src ? [...src.values()] : []).flatMap((x) => x.flatMap((m) => m[3] || []))))].sort();
+  const parts = [];
+  if (ms.length) parts.push(["win", "Wins", `${wins} of ${ms.length} matches, 3 each`, wins * 3]);
+  if (ties) parts.push(["tie", "Ties", `${ties}, 1 each`, ties]);
+  keys.forEach((k) => {
+    const i = A.bonuses.indexOf(k);
+    const n = count((m) => (m[3] || []).includes(k));
+    parts.push([`b${i % 3}`, bonusName(k), `in ${n} of ${ms.length} matches`, n]);
+  });
+  let later = [], total = p.now;
+  if (!p.final) {
+    const more = Math.max(p.total - p.now, 0), won = Math.min(Math.max(p.wonLater, 0), more);
+    total = p.total;
+    const left = Math.round(p.matches - p.played);
+    if (more >= 0.5) later = [["win next", "Wins to come", `predicted${left > 0 ? `, ${left} ${left === 1 ? "match" : "matches"} left` : ""}`, won],
+                              ["bx next", "Bonuses to come", "predicted", more - won]].filter((x) => x[3] >= 0.5);
+  }
+  const all = [...parts, ...later];
+  const sum = all.reduce((a, x) => a + x[3], 0) || 1;
+  const show = (v, soon) => (soon ? "~" : "") + Math.round(v);
+  const lo = Math.round(p.low), hi = Math.round(p.high);
+  const head = p.final ? `${p.now} in ${p.played} matches`
+    : `${p.played ? `${p.now} now, ` : ""}about ${Math.round(p.total)} by the end${lo === hi ? "" : ` (${lo} to ${hi})`}`;
+  const per = p.final ? p.now / p.played : p.matches ? p.total / p.matches : 0;
+  return `<div class="block rp"><h2>Ranking points <small>${head}</small></h2>
+    <div class="rpbar" aria-hidden="true">${all.filter((x) => x[3] > 0).map((x) => `<i class="${x[0]}" style="flex:${(x[3] / sum).toFixed(4)}"></i>`).join("")}</div>
+    <table class="rpt">${all.map((x) => `<tr><td><i class="${x[0]}"></i>${x[1]}</td><td>${x[2]}</td><td class="num">${show(x[3], x[0].includes("next"))}</td></tr>`).join("")}</table>
+    <p class="quiet">${per.toFixed(1)} a match${p.final ? "" : " by the end"}. Seeds go by ranking points a match.${A.league ? " League meets count." : ""}</p></div>`;
 }
 
 function yours() {
@@ -831,12 +900,11 @@ function hereBlock(t) {
   const seed = A.board && A.board.order.includes(t) ? `seed ${A.board.order.indexOf(t) + 1}${A.ahead ? " (predicted)" : ""}` : "";
   const rec = tally(f);
   if (rec || seed) lines.push([rec && `${rec} here`, seed].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) + ".");
-  if (rpLine(t)) lines.push(rpLine(t));
   if (f.next) lines.push(`Next: ${f.next.label}${f.next.with.length ? ` with ${f.next.with.join(" and ")}` : ""} vs ${f.next.against.join(" and ")}.`);
   const list = (x) => x.map((q) => q.replace("*", "")).join(", ");
   if (f.with.length) lines.push(`With you in ${list(f.with)}.`);
   if (f.against.length) lines.push(`Against you in ${list(f.against)}.`);
-  return lines.length ? `<div class="block here">${lines.map((x) => `<p>${x}</p>`).join("")}</div>` : "";
+  return (lines.length ? `<div class="block here">${lines.map((x) => `<p>${x}</p>`).join("")}</div>` : "") + rpBlock(t);
 }
 // for a match not played yet: who should win, how often, and how far to trust it
 const forecast2 = (p) => `${p >= 0.5 ? "Red" : "Blue"} wins ${pct(Math.max(p, 1 - p))}, ${call(S.model, p, REGIONS[S.region] || S.region)[0].toLowerCase()}`;
