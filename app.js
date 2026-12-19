@@ -1,7 +1,7 @@
-import { fetchSeason, fetchTeams, played } from "./data.js";
-import { Board, FOURTH, PLACE_POINTS, allianceCount, bracket, captainPlan, draftPoints, eventOdds, finalOrder, forecast, leagueMatches, links, qualPoints, read } from "./draft.js";
+import { fetchFrc, fetchSeason, fetchTeams, played } from "./data.js";
+import { Board, FOURTH, PICK_STYLE, RULES, allianceCount, bracket, captainPlan, draftPoints, eventOdds, finalOrder, forecast, leagueMatches, links, qualPoints, read, setRules } from "./draft.js";
 import { build, call, plusMinus, scoreRange, winRange } from "./model.js";
-import { PLACES, REGIONS, placeOf } from "./regions.js";
+import { PLACES, REGIONS, placeOf, useRegions } from "./regions.js";
 import { bold, find } from "./search.js";
 import { downloads, notes, settings } from "./store.js";
 
@@ -23,6 +23,39 @@ const nameOf = (t) => (S.teams.get(t) || {}).name || "";
 const named = (list) => list.map((x) => `<span class="tn">${x === me() ? `<mark>${x}</mark>` : `<span class="n">${x}</span>`}<small>${esc(nameOf(x))}</small></span>`).join("");
 const FLAGS = { want: "Want", unsure: "Unsure", avoid: "Avoid" };
 
+// FTC or FRC: what the rules, the ratings and the wording go by
+const PROGRAMS = {
+  ftc: { name: "FTC", per: 2, picks: 1, style: PICK_STYLE, model: undefined, usual: undefined,
+         rules: { plays: 2, fixed: 0, reset: true, qual: [7, 9], draft: 21, places: [40, 20, 10, 5] },
+         points: "Advancement points", short: "AP",
+         what: "These decide who moves on to the next level.",
+         whatif: [[0, "No award"], [60, "Inspire, 1st"], [30, "Inspire, 2nd"], [15, "Inspire, 3rd"], [12, "Another award, 1st"], [6, "Another award, 2nd"], [3, "Another award, 3rd"]] },
+  frc: { name: "FRC", per: 3, picks: 2, style: null, model: { a: 1, b: 0.1, ia: 8, ib: 0.2, rookie: 1, known: 1, e: 0, c: 0 }, usual: [0.94, 0.79, 0.68, 0.57],
+         rules: { plays: 3, fixed: 8, reset: false, qual: [10, 12], draft: 17, places: [30, 20, 13, 7] },
+         points: "District points", short: "DP",
+         what: "District teams move on by these. A district championship counts three times as much, which isn't added here.",
+         whatif: [[0, "No award"], [10, "Impact"], [8, "Engineering Inspiration or Rookie All Star"], [5, "Another award"]] },
+};
+const P = () => PROGRAMS[settings.program];
+let frcIndex = null;
+
+// switch everything over to the program in settings. For FRC the regions come with its data.
+async function useProgram(fresh = false) {
+  setRules(P().rules);
+  notes.use(settings.program);
+  if (settings.program === "ftc") return useRegions(null);
+  let index = fresh ? null : frcIndex;
+  if (!index) {
+    try {
+      index = await fetchFrc("index.json");
+      if (index) await downloads.set("frc_index", index);
+    } catch { /* offline, use the one on the phone */ }
+    index ||= await downloads.get("frc_index");
+  }
+  frcIndex = index || null;
+  useRegions(index ? index.regions : []);
+}
+
 function season() {
   const now = new Date();
   return now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1; // a season starts in September
@@ -31,14 +64,21 @@ function season() {
 // ---- loading ----
 
 async function load(region, refresh = false) {
-  const year = season();
+  const frc = settings.program === "frc";
   busy = `Getting ${REGIONS[region] || region}...`;
   failed = "";
   show();
   try {
-    const want = [[`${region}_${year - 1}`, () => fetchSeason(region, year - 1), false],
-                  [`${region}_${year}`, () => fetchSeason(region, year), refresh],
-                  [`${region}_teams`, () => fetchTeams(region), refresh]];
+    if (frc && refresh) await useProgram(true);
+    if (frc && !frcIndex) throw new Error("the FRC files aren't there yet");
+    const year = frc ? frcIndex.year : season();
+    const file = (name) => () => fetchFrc(name).then((x) => x || []);
+    const want = frc ? [[`frc_${region}_${year - 1}`, file(`${year - 1}/${region}.json`), false],
+                        [`frc_${region}_${year}`, file(`${year}/${region}.json`), refresh],
+                        [`frc_${region}_teams`, file(`teams/${region}.json`), refresh]]
+                     : [[`${region}_${year - 1}`, () => fetchSeason(region, year - 1), false],
+                        [`${region}_${year}`, () => fetchSeason(region, year), refresh],
+                        [`${region}_teams`, () => fetchTeams(region), refresh]];
     const got = await Promise.all(want.map(async ([key, get, again]) => {
       let v = again ? null : await downloads.get(key);
       // a download from before awards were kept: get it again, or carry on with it when offline
@@ -56,7 +96,7 @@ async function load(region, refresh = false) {
     const [last, now, teams] = got;
     const rookies = (y) => new Set(teams.data.filter((t) => t.rookieYear === y).map((t) => t.number));
     const built = build([{ matches: played(year - 1, last.data), rookies: rookies(year - 1) },
-                         { matches: played(year, now.data), rookies: rookies(year) }]);
+                         { matches: played(year, now.data), rookies: rookies(year) }], [], P().model);
     const ranked = [...built.played.keys()].sort((a, b) => built.model.strength(b) - built.model.strength(a));
     const awards = new Map();
     for (const [y, src] of [[year, now], [year - 1, last]]) {
@@ -91,7 +131,7 @@ function bar(route) {
     top.innerHTML = `<button class="back" data-do="back"><span aria-hidden="true">&lsaquo;</span> Back</button>`;
     return;
   }
-  const where = S ? `<b>${esc(REGIONS[S.region] || S.region)}</b><small>${S.season}, ${ago(S.when)}</small>` : "FIRST Match Predictor";
+  const where = S ? `<b>${esc(REGIONS[S.region] || S.region)}</b><small>${P().name} ${S.season}, ${ago(S.when)}</small>` : "FIRST Match Predictor";
   top.innerHTML = `<button class="where" data-do="region">${where}</button>` +
     (S ? `<button class="plain" data-do="update"${busy ? " disabled" : ""}>${busy ? "Updating..." : "Update data"}</button>` : "");
 }
@@ -286,7 +326,9 @@ function rankings() {
 // ---- match ----
 
 function matchTeams() {
-  const m = settings.get("match", { red: ["", ""], blue: ["", ""] });
+  const empty = () => Array.from({ length: P().per }, () => "");
+  const m = settings.get("match", { red: empty(), blue: empty() });
+  for (const side of ["red", "blue"]) m[side] = empty().map((x, i) => m[side][i] || "");
   if (me() && ![...m.red, ...m.blue].some(Boolean)) m.red[0] = String(me()); // an empty match starts with your team
   return m;
 }
@@ -300,10 +342,10 @@ function predict() {
   const out = document.getElementById("result");
   const all = [...red, ...blue];
   if (all.some((t) => !Number.isInteger(t) || t <= 0)) {
-    out.innerHTML = `<p class="legend">Enter two teams per side.</p>`;
+    out.innerHTML = `<p class="legend">Enter ${P().per === 2 ? "two" : "three"} teams per side.</p>`;
     return;
   }
-  if (new Set(all).size < 4) {
+  if (new Set(all).size < all.length) {
     out.innerHTML = `<p class="legend">Same team twice.</p>`;
     return;
   }
@@ -312,7 +354,7 @@ function predict() {
   const [p, pLo, pHi] = winRange(S.model, red, blue);
   const redFav = p >= 0.5;
   const [chance, lo, hi] = redFav ? [p, pLo, pHi] : [1 - p, 1 - pHi, 1 - pLo];
-  const [trust, how] = call(S.model, p, REGIONS[S.region] || S.region);
+  const [trust, how] = call(S.model, p, REGIONS[S.region] || S.region, P().usual);
   const range = Math.round(hi * 100) - Math.round(lo * 100) >= 4 ? ` <span class="quiet">(${Math.round(lo * 100)}&ndash;${Math.round(hi * 100)})</span>` : "";
   const rough = all.filter((t) => (S.played.get(t) || 0) < 5).map((t) => {
     const n = S.played.get(t) || 0;
@@ -337,7 +379,7 @@ function match() {
   const m = matchTeams();
   const side = (name, label) => `
     <div class="side ${name}"><h2>${label}</h2>
-      ${[0, 1].map((i) => `<div class="slot"><input inputmode="numeric" pattern="[0-9]*" maxlength="5" id="${name}${i}" value="${esc(m[name][i])}" aria-label="${label} team ${i + 1}" placeholder="Team" enterkeyhint="${name === "blue" && i ? "done" : "next"}" autocomplete="off" role="combobox" aria-expanded="false"></div>
+      ${m[name].map((x, i) => `<div class="slot"><input inputmode="numeric" pattern="[0-9]*" maxlength="5" id="${name}${i}" value="${esc(m[name][i])}" aria-label="${label} team ${i + 1}" placeholder="Team" enterkeyhint="${name === "blue" && i === P().per - 1 ? "done" : "next"}" autocomplete="off" role="combobox" aria-expanded="false"></div>
         <span class="who" id="${name}${i}who"></span>`).join("")}
     </div>`;
   page.innerHTML = `<div class="sides">${side("red", "Red")}${side("blue", "Blue")}</div><div id="result"></div>`;
@@ -405,12 +447,13 @@ const ABOUT = { Inspire: "best all-round team", Think: "engineering portfolio", 
   Control: "sensors and software", Motivate: "team spirit and outreach", Design: "well designed robot", Reach: "bringing new people into FIRST",
   Sustain: "keeping the team going", Promote: "video about FIRST", Compass: "outstanding mentor", JudgesChoice: "picked by the judges", TopRanked: "first after quals" };
 const onField = (w) => w.type === "Winner" || w.type === "Finalist" || w.type.startsWith("Division") || w.type === "ConferenceFinalist";
-const judged = (w) => !onField(w) && w.type !== "TopRanked" && !w.type.startsWith("DeansList");
+const judged = (w) => (w.name ? awardPoints(w) > 0 : !onField(w) && w.type !== "TopRanked" && !w.type.startsWith("DeansList"));
 // [tag, name, what it's for]
 function awardRow(w) {
   if (w.type === "Winner" || w.type === "Finalist") {
-    return [w.type === "Winner" ? "Won" : "Final", AWARDS[w.type], w.placement === 1 ? "as captain" : w.placement === 2 ? "as first pick" : "as second pick"];
+    return [w.type === "Winner" ? "Won" : "Final", AWARDS[w.type], ["", "as captain", "as first pick", "as second pick", "as backup"][w.placement || 0] || ""];
   }
+  if (w.name && !AWARDS[w.type]) return ["", esc(w.name), w.personName ? esc(w.personName) : ""];
   if (AWARDS[w.type]) return ["", AWARDS[w.type], w.personName ? esc(w.personName) : ABOUT[w.type] || ""];
   return [`${w.placement || 1}${ordinal(w.placement || 1)}`, `${w.type} Award`, ABOUT[w.type] || ""];
 }
@@ -447,10 +490,10 @@ function teamBody(t, limit) {
   const rows = mine.map((m) => {
     const side = m.red.includes(t) ? "red" : "blue", other = side === "red" ? "blue" : "red";
     const diff = m[side + "Total"] - m[other + "Total"];
-    const partner = m[side].find((x) => x !== t);
+    const partners = m[side].filter((x) => x !== t);
     const ev = S.events.get(m.event);
     return `<tr><td class="res">${diff > 0 ? "W" : diff < 0 ? "L" : "T"}</td>
-      <td>with <a href="#team/${partner}">${partner}</a> against ${m[other].map((x) => `<a href="#team/${x}">${x}</a>`).join(", ")}
+      <td>with ${partners.map((x) => `<a href="#team/${x}">${x}</a>`).join(", ")} against ${m[other].map((x) => `<a href="#team/${x}">${x}</a>`).join(", ")}
         <div class="quiet">${esc(ev ? ev.name : m.event)}, ${m.level === "Quals" ? "Q" + m.id : "playoffs"}</div></td>
       <td class="sc num"><span class="${side}">${m[side + "Total"]}</span>&ndash;<span class="${other}">${m[other + "Total"]}</span></td></tr>`;
   }).join("");
@@ -663,7 +706,7 @@ function openEvent(code) {
       : base ? "Seeds from league results."
       : "Seeds from quals rankings.";
   }
-  const board = new Board(order, n, 1, undefined, links(S.matches, code, order, (t) => (S.teams.get(t) || {}).city));
+  const board = new Board(order, n, P().picks, P().style, links(S.matches, code, order, (t) => (S.teams.get(t) || {}).city));
   for (const [team, k] of savedPicks(code)) {
     if (!order.includes(team) || k >= n || board.cant(team, k)) break;
     board.pick(team, k);
@@ -762,10 +805,19 @@ function rpBlock(t) {
 // ---- advancement points: what decides who moves on ----
 
 const JUDGED = new Set(["Inspire", "Think", "Connect", "Innovate", "Control", "Motivate", "Design", "Reach", "Sustain"]);
-const awardPoints = (w) => (JUDGED.has(w.type) ? (w.type === "Inspire" ? [60, 30, 15] : [12, 6, 3])[(w.placement || 1) - 1] || 0 : 0);
-const WHATIF = [[0, "No award"], [60, "Inspire, 1st"], [30, "Inspire, 2nd"], [15, "Inspire, 3rd"], [12, "Another award, 1st"], [6, "Another award, 2nd"], [3, "Another award, 3rd"]];
+// FRC: Impact 10, Engineering Inspiration and Rookie All Star 8, other team awards 5 (not highest rookie seed or a wildcard)
+const FRC_AWARDS = { Impact: 10, EngineeringInspiration: 8, RookieAllStar: 8 };
+function awardPoints(w) {
+  if (w.name) return w.personName ? 0 : FRC_AWARDS[w.type] ?? (w.type === "Other" && ![14, 68].includes(w.kind) ? 5 : 0);
+  return JUDGED.has(w.type) ? (w.type === "Inspire" ? [60, 30, 15] : [12, 6, 3])[(w.placement || 1) - 1] || 0 : 0;
+}
 
 // the real playoffs, once FTCScout has them: Map team -> {seed, x (0 = captain), place, out}
+function allianceKey(teams) {
+  const k = (A.event.alliances || []).findIndex((a) => teams.some((t) => a.includes(t)));
+  return k >= 0 ? `a${k + 1}` : [...teams].sort((x, y) => x - y).join();
+}
+
 function playedOff() {
   if (A.po !== undefined) return A.po;
   A.po = null;
@@ -777,7 +829,7 @@ function playedOff() {
   const [slots, fin] = bracket(n);
   const side = (m, c) => m.teams.filter((x) => x.alliance === c)
     .sort((a, b) => (b.allianceRole === "Captain") - (a.allianceRole === "Captain") || (a.station < b.station ? -1 : 1)).map((x) => x.teamNumber);
-  const key = (list) => [...list].sort((x, y) => x - y).join();
+  const key = allianceKey;
   const decided = (m) => !!(m.hasBeenPlayed && m.scores && m.scores.red) && m.scores.red.totalPoints !== m.scores.blue.totalPoints;
   const winner = (m) => (m.scores.red.totalPoints > m.scores.blue.totalPoints ? "Red" : "Blue");
   const game = (k) => ms.filter((m) => m.series === k).sort((x, y) => x.id - y.id).pop();
@@ -802,7 +854,7 @@ function playedOff() {
   const up = res[fin[0]], low = res[fin[1]];
   const won = (k) => finals.filter((m) => key(side(m, winner(m))) === k).length;
   const place = new Map();
-  if (up && low && won(up) >= 1) place.set(up, 1).set(low, 2);
+  if (up && low && won(up) >= (RULES.reset ? 1 : 2)) place.set(up, 1).set(low, 2);
   else if (up && low && won(low) >= 2) place.set(low, 1).set(up, 2);
   const third = res["L" + slots[slots.length - 1][0]], fourth = res["L" + FOURTH[n]];
   if (third) place.set(third, 3);
@@ -839,7 +891,7 @@ function advance() {
       rows.push(["b0", "Alliance selection", !a ? "not picked" : a.x ? `picked by alliance ${a.seed || "?"}` : `captain of alliance ${a.seed || "?"}`,
                  a && a.seed ? draftPoints(a.seed - 1, a.x, po.n) : 0, false]);
       rows.push(["b1", "Playoffs", !a ? "not in them" : a.place ? places[a.place - 1] : a.out ? "out before the top 4" : "still playing",
-                 a && a.place ? PLACE_POINTS[a.place - 1] : 0, false]);
+                 a && a.place ? RULES.places[a.place - 1] : 0, false]);
       open = !!a && !a.out;
     } else {
       const [draft, finish] = A.odds.adv.get(t) || [0, 0];
@@ -849,8 +901,8 @@ function advance() {
       rows.push(["b1", "Playoffs", full && on === null ? "not in them" : "predicted", finish, !(full && on === null)]);
     }
     const mine = here(t);
-    if (posted) rows.push(["b2", "Judged awards", mine.map((w) => `${w.type} ${w.placement || 1}${ordinal(w.placement || 1)}`).join(", ") || "none", mine.reduce((x, w) => x + awardPoints(w), 0), false]);
-    else rows.push(["b2", "Judged awards", `<select data-award="${t}" aria-label="An award for ${t}">${WHATIF.map(([v, name]) => `<option value="${v}"${(iffy[t] || 0) === v ? " selected" : ""}>${name}</option>`).join("")}</select>`, iffy[t] || 0, false]);
+    if (posted) rows.push(["b2", "Judged awards", mine.map((w) => (w.name ? esc(w.name.replace(/ Award$/, "")) : `${w.type} ${w.placement || 1}${ordinal(w.placement || 1)}`)).join(", ") || "none", mine.reduce((x, w) => x + awardPoints(w), 0), false]);
+    else rows.push(["b2", "Judged awards", `<select data-award="${t}" aria-label="An award for ${t}">${P().whatif.map(([v, name]) => `<option value="${v}"${(iffy[t] || 0) === v ? " selected" : ""}>${name}</option>`).join("")}</select>`, iffy[t] || 0, false]);
     out.set(t, { rows, total: rows.reduce((x, r) => x + r[3], 0), soon: rows.some((r) => r[4]), open, posted, guess: !!iffy[t] });
   }
   return out;
@@ -864,10 +916,10 @@ function apBlock(t) {
   const a = advance().get(t);
   if (!a) return "";
   const sum = a.total || 1;
-  return `<div class="block rp"><h2>Advancement points <small>${apTotal(a)}</small></h2>
+  return `<div class="block rp"><h2>${P().points} <small>${apTotal(a)}</small></h2>
     <div class="rpbar" aria-hidden="true">${a.rows.filter((r) => r[3] > 0).map((r) => `<i class="${r[0]}${r[4] ? " next" : ""}" style="flex:${(r[3] / sum).toFixed(4)}"></i>`).join("")}</div>
     <table class="rpt">${a.rows.map((r) => `<tr><td><i class="${r[0]}${r[4] ? " next" : ""}"></i>${r[1]}</td><td>${r[2]}</td><td class="num">${r[4] ? "~" : ""}${Math.round(r[3])}</td></tr>`).join("")}</table>
-    <p class="quiet">These decide who moves on to the next level.${a.posted ? "" : " Awards aren't posted yet, so pick one to see what it would add."}</p></div>`;
+    <p class="quiet">${P().what}${a.posted ? "" : " Awards aren't posted yet, so pick one to see what it would add."}</p></div>`;
 }
 
 function yours() {
@@ -1005,7 +1057,7 @@ function hereBlock(t) {
   return (lines.length ? `<div class="block here">${lines.map((x) => `<p>${x}</p>`).join("")}</div>` : "") + apBlock(t);
 }
 // for a match not played yet: who should win, how often, and how far to trust it
-const forecast2 = (p) => `${p >= 0.5 ? "Red" : "Blue"} wins ${pct(Math.max(p, 1 - p))}, ${call(S.model, p, REGIONS[S.region] || S.region)[0].toLowerCase()}`;
+const forecast2 = (p) => `${p >= 0.5 ? "Red" : "Blue"} wins ${pct(Math.max(p, 1 - p))}, ${call(S.model, p, REGIONS[S.region] || S.region, P().usual)[0].toLowerCase()}`;
 const chip = (act, k, label, on) => `<button class="chip" data-do="${act}" data-k="${k}" aria-pressed="${on}">${label}</button>`;
 
 const SHOW = { all: "All teams", none: "No notes yet", want: "Want", unsure: "Unsure", avoid: "Avoid", with: "Plays with you", against: "Plays against you" };
@@ -1026,7 +1078,7 @@ function scoutTeams() {
   const phase = (t, k) => (S.played.has(t) ? S.phases.strength(t)[k] : 0);
   const adv = advance();
   const by = { ap: (t) => (adv.get(t) || { total: 0 }).total, rating: (t) => S.model.strength(t), auto: (t) => phase(t, "auto"), tele: (t) => phase(t, "tele"), end: (t) => phase(t, "end") };
-  const names = { ap: "Advancement points", rating: "Rating", auto: "Auto", tele: "Teleop", end: "Endgame", seed: "Seed" };
+  const names = { ap: P().points, rating: "Rating", auto: "Auto", tele: "Teleop", end: "Endgame", seed: "Seed" };
   const can = (k) => (k !== "seed" && k !== "ap") || !!A.board;
   let sort = settings.get("scoutBy", "ap");
   if (!(sort in names) || !can(sort)) sort = "rating";
@@ -1036,7 +1088,7 @@ function scoutTeams() {
   const rows = order.map((t, i) => [t, i + 1]).filter(([t]) => keep[scoutFilter](t) || isOpen("scout", t));
   const value = (t) => (sort === "ap" ? apShort(adv.get(t)) : sort === "rating" || sort === "seed" ? S.model.strength(t).toFixed(1) : by[sort](t).toFixed(0));
   // under the number: record here, and advancement points unless they're the big number
-  const under = (t) => [tally(facts().get(t)), sort !== "ap" && adv.get(t) ? `${apShort(adv.get(t))} AP` : ""].filter(Boolean).join(", ");
+  const under = (t) => [tally(facts().get(t)), sort !== "ap" && adv.get(t) ? `${apShort(adv.get(t))} ${P().short}` : ""].filter(Boolean).join(", ");
   const list = rows.map(([t, place]) => `
     <li id="s${t}" class="${t === me() ? "mine" : ""}${isOpen("scout", t) ? " open" : ""}"><button class="row two" data-do="open" data-in="scout" data-team="${t}" aria-expanded="${isOpen("scout", t)}">
       <span class="place num">${place}</span>
@@ -1054,7 +1106,7 @@ function scoutTeams() {
     </div>
     <div class="cols"><span>Team</span><span>${sort === "seed" ? "rating" : names[sort].toLowerCase()}</span></div>
     ${list ? `<ol class="rows">${list}</ol>` : `<p class="legend">No teams.</p>`}
-    ${note && list ? `<p class="legend">AP is advancement points. ${note}</p>` : ""}`;
+    ${note && list ? `<p class="legend">${P().short} is ${P().points.toLowerCase()}. ${note}</p>` : ""}`;
 }
 
 // which matches sit in which round, by alliance count: [upper bracket rounds, lower bracket rounds]
@@ -1083,11 +1135,15 @@ function bracketView(po) {
   const nums = (list) => list.map((x) => (x === t ? `<mark>${x}</mark>` : `<span>${x}</span>`)).join("");
   const title = (from) => (from === fin[0] ? "Upper bracket winner" : from === fin[1] ? "Lower bracket winner" : `${from[0] === "W" ? "Winner" : "Loser"} of ${from.slice(1)}`);
   // every alliance has two lives and a loss takes one: hearts show what it has going into a match
-  const key = (teams) => [...teams].sort((x, y) => x - y).join();
+  const key = allianceKey;
   const lost = (r) => (r.m.scores.red.totalPoints < r.m.scores.blue.totalPoints ? r.red : r.blue);
   const lowerSet = new Set(ROUNDS[n][1].flat().map((k) => `M${k}`));
+  // in FRC the final is best of 3, so both alliances start it with two lives again
+  const fresh = !RULES.reset, isFinal = (x) => x.m.series > slots.length;
   const lives = (teams, from, r) => {
-    if (teams) return 2 - po.filter((x) => x.done && x.m.scores.red.totalPoints !== x.m.scores.blue.totalPoints && (!r || x.m.id < r.m.id) && key(lost(x)) === key(teams)).length;
+    const lostIn = (which) => po.filter((x) => x.done && x.m.scores.red.totalPoints !== x.m.scores.blue.totalPoints && (!r || x.m.id < r.m.id) && which(x) && key(lost(x)) === key(teams)).length;
+    if (fresh && (r ? isFinal(r) : from === fin[0] || from === fin[1])) return teams && r ? 2 - lostIn(isFinal) : 2;
+    if (teams) return 2 - lostIn(() => true);
     return typeof from === "number" || (from[0] === "W" && !lowerSet.has(from.slice(1))) ? 2 : 1;
   };
   // k hearts left, then one crossed out if it was lost in this very match, then the empty ones
@@ -1141,8 +1197,8 @@ function bracketView(po) {
   // the final: the upper bracket's alliance has to lose twice
   const finals = po.filter((r) => r.m.series > slots.length).sort((x, y) => x.m.id - y.m.id);
   const upper = res[fin[0]], lower = res[fin[1]];
-  const wins = (teams) => finals.filter((r) => r.done && teams && (r.m.scores.red.totalPoints > r.m.scores.blue.totalPoints ? r.red : r.blue).join() === teams.join()).length;
-  const champ = wins(upper) >= 1 ? upper : wins(lower) >= 2 ? lower : null;
+  const wins = (teams) => finals.filter((r) => r.done && teams && r.m.scores.red.totalPoints !== r.m.scores.blue.totalPoints && key(r.m.scores.red.totalPoints > r.m.scores.blue.totalPoints ? r.red : r.blue) === key(teams)).length;
+  const champ = wins(upper) >= (RULES.reset ? 1 : 2) ? upper : wins(lower) >= 2 ? lower : null;
   const last = finals.length ? finals.map((r, i) => card(finals.length > 1 ? `Final ${i + 1}` : "Final", r, fin[0], fin[1])).join("") : card("Final", null, fin[0], fin[1]);
   // each half is its own tree: a line only ever joins a match to the one its winner plays next
   const half = (heading, note, rows) => {
@@ -1164,7 +1220,10 @@ function bracketView(po) {
   });
   const table = [...all.values()].sort((x, y) => x.seed - y.seed).map((al) => {
     const losses = po.filter((x) => x.done && x.m.scores.red.totalPoints !== x.m.scores.blue.totalPoints && key(lost(x)) === key(al.teams)).sort((x, y) => x.m.id - y.m.id);
-    const left = Math.max(0, 2 - losses.length), end = losses[losses.length - 1];
+    const finalist = fresh && po.some((x) => isFinal(x) && [x.red, x.blue].some((tm) => key(tm) === key(al.teams)));
+    let left = Math.max(0, 2 - (finalist ? losses.filter(isFinal) : losses).length);
+    if (finalist && champ && key(champ) !== key(al.teams)) left = 0;
+    const end = losses[losses.length - 1];
     const state = champ && key(champ) === key(al.teams) ? "Winner" : left ? "still in" : `out in ${end.m.series > slots.length ? "the Final" : `M${end.m.series}`}`;
     return `<li class="${al.teams.includes(t) ? "mine " : ""}${left ? "" : "dead"}"><em class="num">${al.seed < 99 ? al.seed : ""}</em><span class="num pairs">${named(al.teams)}</span>${hearts(left)}<small>${state}</small></li>`;
   }).join("");
@@ -1203,7 +1262,7 @@ function scoutMatches() {
     .map((m) => {
       const red = stations(m, "Red"), blue = stations(m, "Blue");
       const done = !!(m.hasBeenPlayed && m.scores && m.scores.red);
-      const can = red.length === 2 && blue.length === 2 && new Set([...red, ...blue]).size === 4;
+      const can = red.length === P().per && blue.length === P().per && new Set([...red, ...blue]).size === 2 * P().per;
       const quals = m.tournamentLevel === "Quals";
       return { m, red, blue, done, can, quals, label: quals ? `Q${m.id}` : `P${++playoffs}`,
                counts: !m.teams.some((x) => x.teamNumber === t && x.surrogate), p: !done && can ? winRange(S.model, red, blue)[0] : null,
@@ -1222,10 +1281,10 @@ function scoutMatches() {
       const wins = rated.reduce((sum, r) => sum + (r.mine === "red" ? r.p : 1 - r.p), 0);
       const next = rated[0], side = next.mine, other = side === "red" ? "blue" : "red";
       lines.push(`Expect about ${wins.toFixed(1)} more ${wins.toFixed(1) === "1.0" ? "win" : "wins"}.`);
-      lines.push(`Next: ${next.label} with ${next[side].find((x) => x !== t)} vs ${next[other].join(" and ")}, ${pct(side === "red" ? next.p : 1 - next.p)} to win.`);
+      lines.push(`Next: ${next.label} with ${next[side].filter((x) => x !== t).join(" and ")} vs ${next[other].join(" and ")}, ${pct(side === "red" ? next.p : 1 - next.p)} to win.`);
     }
     const ap = advance().get(t);
-    if (ap) lines.push(`Advancement points: ${apTotal(ap)}.`);
+    if (ap) lines.push(`${P().points}: ${apTotal(ap)}.`);
     about = `<div class="block yours">${lines.map((x) => `<p>${x}</p>`).join("")}</div>`;
   }
   const playoff = all.filter((r) => !r.quals);
@@ -1312,7 +1371,14 @@ let regionPlace = "All";
 function regionPage(first) {
   const every = Object.entries(REGIONS);
   const count = (p) => (p === "All" ? every.length : every.filter(([c]) => placeOf(c) === p).length);
+  const prog = `<div class="seg prog" role="group" aria-label="Program">${Object.entries(PROGRAMS).map(([k, p]) =>
+    `<button data-do="program" data-k="${k}" aria-pressed="${k === settings.program}">${p.name}</button>`).join("")}</div>`;
+  if (!every.length) {
+    page.innerHTML = `${prog}<div class="empty"><h1>No FRC matches yet</h1><p>They haven't been put on the site. Try again later.</p></div>`;
+    return;
+  }
   page.innerHTML = `
+    ${prog}
     ${first ? `<div class="empty" style="padding-bottom:8px"><h1>Where do you compete?</h1><p>About 2 MB. Works offline after.</p></div>
       <div class="where-row" style="padding-bottom:0"><input id="firstme" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Your team number (optional)" value="${me() || ""}" autocomplete="off" aria-label="Your team number"></div>` : ""}
     <div class="where-row"><input type="search" id="rq" placeholder="Search regions" aria-label="Find a region" autocomplete="off"></div>
@@ -1475,6 +1541,21 @@ document.addEventListener("click", (e) => {
     case "unme": settings.set("me", null); show(); document.getElementById("mynum").focus(); break;
     case "back": history.length > 1 ? history.back() : (location.hash = "#rankings"); break;
     case "region": location.hash = "#region"; break;
+    case "program":
+      if (el.dataset.k === settings.program) break;
+      settings.set("program", el.dataset.k);
+      S = null;
+      A = null;
+      opened = null;
+      regionPlace = "All";
+      useProgram().then(() => {
+        const r = settings.get("region");
+        if (r && REGIONS[r]) {
+          location.hash = "#rankings";
+          load(r);
+        } else show();
+      });
+      break;
     case "update": load(S.region, true); break;
     case "mine":
       settings.set("me", team === me() ? null : team);
@@ -1483,7 +1564,7 @@ document.addEventListener("click", (e) => {
       break;
     case "tomatch": {
       const m = matchTeams();
-      const slot = [["red", 0], ["red", 1], ["blue", 0], ["blue", 1]].find(([s, i]) => !m[s][i]) || ["red", 0];
+      const slot = ["red", "blue"].flatMap((c) => m[c].map((x, i) => [c, i])).find(([c, i]) => !m[c][i]) || ["red", 0];
       m[slot[0]][slot[1]] = String(team);
       settings.set("match", m);
       location.hash = "#match";
@@ -1501,7 +1582,7 @@ document.addEventListener("click", (e) => {
     case "seat": A.seat = Number(el.dataset.k); scoutingPage(); break;
     case "undo": undoPick(); break;
     case "restart": restart(); break;
-    case "clear": settings.set("match", { red: ["", ""], blue: ["", ""] }); match(); break;
+    case "clear": settings.set("match", null); match(); break;
   }
 });
 
@@ -1510,6 +1591,8 @@ window.addEventListener("hashchange", show);
 document.addEventListener("touchstart", () => {}, { passive: true });
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {}); // some in-app browsers don't allow it, the app still works online
 
-const start = settings.get("region");
-if (start) load(start);
-else show();
+useProgram().then(() => {
+  const start = settings.get("region");
+  if (start) load(start);
+  else show();
+});

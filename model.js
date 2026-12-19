@@ -308,13 +308,13 @@ export function teamsIn(matches) {
 
 // Train on the seasons in order, each starting from the last one's ratings.
 // seasons: [{matches (oldest first), rookies: Set}], the last one is the season you want.
-export function build(seasons, extraTeams = []) {
+export function build(seasons, extraTeams = [], settings = SETTINGS) {
   let carry = null, model = null, matches = [];
   seasons.forEach((s, k) => {
     matches = s.matches;
     const teams = new Set(teamsIn(matches));
     if (k === seasons.length - 1) extraTeams.forEach((t) => teams.add(t));
-    model = new Split([...teams].sort((a, b) => a - b), { carry, rookies: s.rookies });
+    model = new Split([...teams].sort((a, b) => a - b), { carry, rookies: s.rookies }, settings);
     for (const m of matches) {
       model.advance(m.time);
       model.update(m, model.margin(m.red, m.blue));
@@ -371,7 +371,7 @@ const USUAL = [0.93, 0.82, 0.68, 0.57];
 const SPAN = ["90% or more", "75 to 90%", "60 to 75%", "under 60%"];
 
 // how far to trust a call: ["Safe call", a sentence with how calls like it have gone]
-export function call(model, p, where) {
+export function call(model, p, where, usual = USUAL) {
   const k = band(p);
   const [n, won] = model.calls[k];
   const sure = k === BANDS.length - 1 ? "in games this close" : "this strong";
@@ -379,5 +379,5 @@ export function call(model, p, where) {
     const only = won / n < 0.6 ? "only " : "";
     return [BANDS[k][1], `Favorites ${sure} won ${only}${won} of ${n} in ${where} this season.`];
   }
-  return [BANDS[k][1], `Favorites ${sure} usually win about ${Math.round(USUAL[k] * 100)}%.`];
+  return [BANDS[k][1], `Favorites ${sure} usually win about ${Math.round(usual[k] * 100)}%.`];
 }

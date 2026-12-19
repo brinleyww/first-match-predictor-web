@@ -3,7 +3,15 @@
 
 import { Z, ratingScale } from "./model.js";
 
-export const PLAYS = 2;
+// what differs between FTC and FRC. FTC's are the defaults, setRules() swaps them.
+//   plays   robots on the field per alliance
+//   fixed   alliances at every event, or 0 to go by how many teams there are
+//   reset   the upper bracket's alliance has to lose the final twice (otherwise best of 3)
+//   qual, draft, places   the numbers behind advancement (FTC) or district (FRC) points
+export const RULES = { plays: 2, fixed: 0, reset: true, qual: [7, 9], draft: 21, places: [40, 20, 10, 5] };
+export function setRules(rules) {
+  Object.assign(RULES, rules);
+}
 // how real captains pick, see PICK_STYLE in draft.py
 export const PICK_STYLE = { rating: 1.60, seed: -0.79, together: 0.68, events: 0.66, city: 0.78, captain: -0.56 };
 const PER_TEAM = 5;
@@ -82,6 +90,7 @@ export function draws(model, teams, n, seed = 7) {
 // ---- an event's quals ----
 
 export function allianceCount(teams) {
+  if (RULES.fixed) return RULES.fixed;
   return teams <= 10 ? 2 : teams <= 20 ? 4 : teams <= 40 ? 6 : 8;
 }
 
@@ -149,14 +158,15 @@ export function madeUp(teams, per, rng) {
   const out = [];
   for (let r = 0; r < per; r++) {
     const order = rng.shuffled(teams);
-    for (let k = 0; k < order.length; k += 4) {
-      let four = order.slice(k, k + 4);
+    const size = 2 * RULES.plays;
+    for (let k = 0; k < order.length; k += size) {
+      let four = order.slice(k, k + size);
       const counts = new Set(four);
-      if (four.length < 4) {
+      if (four.length < size) {
         const spare = rng.shuffled(order.slice(0, k).filter((t) => !counts.has(t)));
-        four = four.concat(spare.slice(0, 4 - four.length));
+        four = four.concat(spare.slice(0, size - four.length));
       }
-      if (four.length === 4) out.push([four.slice(0, 2), four.slice(2), counts]);
+      if (four.length === size) out.push([four.slice(0, size / 2), four.slice(size / 2), counts]);
     }
   }
   return out;
@@ -287,7 +297,7 @@ export function perTeam(seasonMatches, kind) {
     for (const t of [...m.red, ...m.blue]) e.teams.add(t);
   }
   if (!by.size) return PER_TEAM;
-  const per = [...by.values()].map((e) => (4 * e.n) / e.teams.size).sort((a, b) => a - b);
+  const per = [...by.values()].map((e) => (2 * RULES.plays * e.n) / e.teams.size).sort((a, b) => a - b);
   return Math.max(Math.round(percentile(per, 0.5)), 1);
 }
 
@@ -299,7 +309,7 @@ export function forecast(model, event, pool, seasonMatches, base = null, sims = 
   const { done, left, bonus } = read(ms);
   let played = 0;
   for (const v of done.values()) played += v.length;
-  played = Math.floor(played / 4);
+  played = Math.floor(played / (2 * RULES.plays));
   if (done.size && !left.length) return null;
   let schedules = null;
   if (!left.length) {
@@ -546,20 +556,18 @@ function erfInv(y) {
   return x;
 }
 
-// advancement points for finishing quals in `rank` of n teams: 16 for first, down a curve
+// points for finishing quals in `rank` of n teams: 16 for first in FTC (22 in FRC), down a curve
 export function qualPoints(rank, n) {
   const alpha = 1.07;
-  return Math.ceil(erfInv((n - 2 * rank + 2) / (alpha * n)) * (7 / erfInv(1 / alpha)) + 9);
+  return Math.ceil(erfInv((n - 2 * rank + 2) / (alpha * n)) * (RULES.qual[0] / erfInv(1 / alpha)) + RULES.qual[1]);
 }
 
-// for the captain (x = 0) or a pick of alliance k, counted from 0: 21 minus the alliance or
-// the place in the draft
+// for the captain (x = 0) or a pick of alliance k, counted from 0: 21 (17 in FRC) minus the
+// alliance or the place in the draft. Nothing for a backup.
 export function draftPoints(k, x, n) {
-  if (x <= 1) return 21 - (k + 1);
-  return 21 - ((x - 1) * n + ((x - 1) % 2 === 0 ? k + 1 : n - k));
+  if (x <= 1) return RULES.draft - (k + 1);
+  return Math.max(RULES.draft - ((x - 1) * n + ((x - 1) % 2 === 0 ? k + 1 : n - k)), 0);
 }
-
-export const PLACE_POINTS = [40, 20, 10, 5];
 // the lower bracket match whose loser ends up fourth
 export const FOURTH = { 4: "M3", 6: "M8", 8: "M12" };
 
@@ -604,7 +612,7 @@ export function bracketOdds(model, pw, sims, rng, places = null) {
     }
     const i = who(final[0]), j = who(final[1]);
     let wonI;
-    if (n > 2) wonI = rng.next() < p[i][j] || rng.next() < p[i][j];
+    if (n > 2 && RULES.reset) wonI = rng.next() < p[i][j] || rng.next() < p[i][j];
     else wonI = [0, 0, 0].filter(() => rng.next() < p[i][j]).length >= 2;
     wins[wonI ? i : j] += 1;
     if (places) {
@@ -618,7 +626,7 @@ export function bracketOdds(model, pw, sims, rng, places = null) {
 }
 
 function power(row, col, alliance) {
-  return alliance.map((t) => row[col.get(t)]).sort((a, b) => b - a).slice(0, PLAYS).reduce((a, b) => a + b, 0);
+  return alliance.map((t) => row[col.get(t)]).sort((a, b) => b - a).slice(0, RULES.plays).reduce((a, b) => a + b, 0);
 }
 
 function strengths(model, teams) {
@@ -672,7 +680,7 @@ export function eventOdds(model, board, { groups = 40, drafts = 10, sims = 25, s
       const ch = bracketOdds(model, al.map((a) => power(truth[g], col, a)), sims, rng, places);
       al.forEach((a, k) => {
         s[k] += ch[k] / drafts;
-        const finish = places[k].reduce((sum, c, x) => sum + c * PLACE_POINTS[x], 0) / sims;
+        const finish = places[k].reduce((sum, c, x) => sum + c * RULES.places[x], 0) / sims;
         a.forEach((t, x) => {
           tm[col.get(t)] += ch[k] / drafts;
           adv[col.get(t)][0] += one * draftPoints(k, x, al.length);
@@ -690,7 +698,7 @@ export function eventOdds(model, board, { groups = 40, drafts = 10, sims = 25, s
   const tr = ranged(team, drafts * sims);
   return {
     final, predicted,
-    power: final.map((a) => a.map((t) => strength.get(t)).sort((x, y) => y - x).slice(0, PLAYS).reduce((x, y) => x + y, 0)),
+    power: final.map((a) => a.map((t) => strength.get(t)).sort((x, y) => y - x).slice(0, RULES.plays).reduce((x, y) => x + y, 0)),
     chances: ranged(seat, drafts * sims),
     team: new Map(teams.map((t, i) => [t, tr[i]])),
     by: new Map(teams.map((t, i) => [t, Array.from(by[i])])),

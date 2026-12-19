@@ -673,4 +673,19 @@ button.bcard:active { background: var(--field); }
 .rpt i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; }
 .rp p.quiet { margin: 8px 0 0; font-size: 13px; }
 .block h2 small { margin-left: 6px; font-size: 13px; font-weight: 400; color: var(--quiet); }
-.rpt select { max-width: 100%; padding: 3px 22px 3px 8px; font: inherit; font-size: 13px; color: var(--ink); background-color: var(--field); border: 1px solid var(--rule); border-radius: 6px; }
+.rpt select { width: 100%; max-width: 170px; padding: 3px 22px 3px 8px; font: inherit; font-size: 13px; color: var(--ink); background-color: var(--field); border: 1px solid var(--rule); border-radius: 6px; }
+.seg.prog { margin: 12px 16px 0; }
+.rpt { table-layout: fixed; }
+.rpt td:first-child { width: 43%; }
+.rpt td:last-child { width: 42px; }
+.rpt td:nth-child(2) { overflow-wrap: anywhere; }
+/* four cards across leaves no room beside the teams: lives and score go under them */
+.bcard { container-type: inline-size; }
+@container (max-width: 104px) {
+  .bside, .bside:has(.seed:empty) { grid-template-columns: 3px auto minmax(0, 1fr) auto; row-gap: 2px; }
+  .bside i { grid-row: 1 / span 2; }
+  .bside .seed, .bside .seed:empty { display: block; grid-row: 1; grid-column: 2; }
+  .bside .bteams { grid-row: 1; grid-column: 3 / -1; }
+  .bside .hearts { grid-row: 2; grid-column: 2 / 4; }
+  .bside b { grid-row: 2; grid-column: 4; }
+}

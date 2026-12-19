@@ -119,10 +119,25 @@ const ELSEWHERE = {
   "Oceania": ["AU", "NZ"],
 };
 
+const FTC = { ...REGIONS };
+let places = null;
+
+// FRC's regions come with its data: [{code, name, place}]. Nothing puts the FTC ones back.
+export function useRegions(list) {
+  for (const k of Object.keys(REGIONS)) delete REGIONS[k];
+  places = list ? new Map(list.map((r) => [r.code, r.place])) : null;
+  Object.assign(REGIONS, list ? Object.fromEntries(list.map((r) => [r.code, r.name])) : FTC);
+  const first = ["United States", "Canada"];
+  const all = list ? [...new Set(list.map((r) => r.place))].sort((a, b) => (first.indexOf(a) + 9) % 9 - (first.indexOf(b) + 9) % 9 || (a < b ? -1 : 1)) : FTC_PLACES;
+  PLACES.splice(0, PLACES.length, ...all);
+}
+
 export function placeOf(code) {
+  if (places) return places.get(code) || "Elsewhere";
   if (code === "ONADOD" || (code.startsWith("US") && code.length > 2)) return "United States";
   if (code.startsWith("CA") && code.length > 2) return "Canada";
   return Object.keys(ELSEWHERE).find((k) => ELSEWHERE[k].includes(code)) || "Asia";
 }
 
-export const PLACES = ["United States", "Canada", ...Object.keys(ELSEWHERE)];
+const FTC_PLACES = ["United States", "Canada", ...Object.keys(ELSEWHERE)];
+export const PLACES = [...FTC_PLACES];

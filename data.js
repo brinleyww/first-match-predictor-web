@@ -67,6 +67,14 @@ export async function fetchEvent(season, code) {
   return (await ask(EVENT, { season, code })).eventByCode;
 }
 
+// a file made by tools/frc-data.mjs, or null if it isn't there
+export async function fetchFrc(file) {
+  const r = await fetch(`frc/${file}`, { cache: "no-cache" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`the FRC files answered ${r.status}`);
+  return r.json();
+}
+
 // points each robot scores on its own (leaving, parking), by season
 function solo(season, s) {
   if (season === 2025) return [s.autoLeave1 + s.dcBase1, s.autoLeave2 + s.dcBase2];
@@ -83,6 +91,20 @@ function at(match, alliance, station) {
 export function flatten(season, event, match) {
   const s = match.scores;
   if (!match.hasBeenPlayed || !s || !s.red) return null;
+  if (event.frc) {
+    const side = (c) => match.teams.filter((x) => x.alliance === c).map((x) => x.teamNumber);
+    const three = [side("Red"), side("Blue")];
+    if (three[0].length < 2 || three[0].length !== three[1].length) return null;
+    const parts = [s.red, s.blue].every((x) => x.autoPoints != null && x.endPoints != null);
+    return {
+      event: event.code, type: event.type, id: match.id, level: match.tournamentLevel,
+      time: Math.floor(Date.parse(match.actualStartTime || match.scheduledStartTime || event.start) / 1000) * 1000,
+      red: three[0], blue: three[1],
+      redTotal: s.red.totalPoints, blueTotal: s.blue.totalPoints, redNp: s.red.totalPointsNp, blueNp: s.blue.totalPointsNp,
+      redSolo: null, blueSolo: null,
+      redAuto: parts ? s.red.autoPoints : null, blueAuto: parts ? s.blue.autoPoints : null, redEnd: s.red.endPoints, blueEnd: s.blue.endPoints,
+    };
+  }
   const red = [at(match, "Red", "One"), at(match, "Red", "Two")];
   const blue = [at(match, "Blue", "One"), at(match, "Blue", "Two")];
   if ([...red, ...blue].some((t) => t == null)) return null;
