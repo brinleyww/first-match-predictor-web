@@ -1089,7 +1089,6 @@ function scoutMatches() {
     ${tree}
     ${tree ? `<div class="block-head"><h2>Qualification matches</h2></div>` : ""}
     ${my.length || (left.length && left.length < rows.length) ? `<div class="chips">${chip("smine", "all", `All ${rows.length}`, scoutShow === "all")}${my.length ? chip("smine", "mine", `${t}'s ${rows.filter((r) => r.mine).length}`, scoutShow === "mine") : ""}${left.length && left.length < rows.length ? chip("smine", "left", `To play ${left.length}`, scoutShow === "left") : ""}</div>` : ""}
-    <div class="cols"><span>Match, newest first</span><span>score</span></div>
     <ol class="rows">${list}</ol>
     <p class="legend">${tree ? "" : playoff.length ? "P is playoffs. " : ""}Tap a match to open it.</p>`;
 }
