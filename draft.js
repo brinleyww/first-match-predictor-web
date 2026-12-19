@@ -505,7 +505,7 @@ export class Board {
 
 // FIRST double elimination: [[name, a, b]] where a and b are a seed number or "W<match>" /
 // "L<match>", and who meets in the final
-function bracket(n) {
+export function bracket(n) {
   if (n === 2) return [[], [1, 2]];
   if (n === 4) return [[["M1", 1, 4], ["M2", 2, 3], ["M3", "LM1", "LM2"], ["M4", "WM1", "WM2"], ["M5", "LM4", "WM3"]], ["WM4", "WM5"]];
   if (n === 6) {

@@ -551,3 +551,26 @@ mark, .mine .team, .mine .row.free a.team { background: none !important; color: 
 .slot .sitem { grid-template-columns: 1fr; row-gap: 0; min-height: 50px; padding: 7px 12px; }
 .slot .sitem > b { font-size: 20px; }
 .slot .sitem > span { font-size: 13px; }
+
+/* ---- playoff bracket ---- */
+
+.lane { margin: 14px 16px 6px; font-size: 13px; font-weight: 600; color: var(--quiet); }
+.bracket { display: flex; gap: 10px; padding: 0 16px 4px; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; scroll-padding-left: 16px; }
+.bracket::-webkit-scrollbar { display: none; }
+.round { flex: none; width: 218px; display: flex; flex-direction: column; justify-content: space-around; gap: 8px; scroll-snap-align: start; }
+.round + .round { position: relative; }
+.bcard { display: grid; row-gap: 4px; width: 100%; padding: 8px 10px 9px; background: var(--deep); border: 1px solid var(--rule); border-radius: 8px; text-align: left; color: inherit; }
+button.bcard:active { background: var(--field); }
+.bcard.mine { border-color: var(--marker); }
+.bname { font-size: 12px; font-weight: 600; color: var(--quiet); }
+.bname small { font-weight: 400; }
+.bcard .side2 { grid-column: 1; }
+.bcard .who2 { gap: 8px; font-size: 18px; }
+.bcard .who2 > * { min-width: 52px; }
+.bcard .who2 em { min-width: 12px; font-style: normal; font-size: 12px; font-weight: 400; color: var(--quiet); align-self: center; }
+.bcard .who2 mark { min-width: 52px; }
+.bcard .side2 b { font-size: 18px; }
+.from { font-family: var(--text); font-size: 14px; font-weight: 400; }
+.champ { margin: 10px 16px 0; font-size: 15px; }
+.champ b { font-size: 20px; margin-left: 4px; }
+.champ b > * + * { margin-left: 10px; }

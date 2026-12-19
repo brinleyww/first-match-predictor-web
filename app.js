@@ -1,5 +1,5 @@
 import { fetchSeason, fetchTeams, played } from "./data.js";
-import { Board, allianceCount, captainPlan, eventOdds, finalOrder, forecast, leagueMatches, links, read } from "./draft.js";
+import { Board, allianceCount, bracket, captainPlan, eventOdds, finalOrder, forecast, leagueMatches, links, read } from "./draft.js";
 import { build, call, plusMinus, scoreRange, winRange } from "./model.js";
 import { PLACES, REGIONS, placeOf } from "./regions.js";
 import { bold, find } from "./search.js";
@@ -829,6 +829,69 @@ function scoutTeams() {
     ${list ? `<ol class="rows">${list}</ol>` : `<p class="legend">No teams.</p>`}`;
 }
 
+// which matches sit in which round, by alliance count: [upper bracket rounds, lower bracket rounds]
+const ROUNDS = { 4: [[[1, 2], [4]], [[3], [5]]], 6: [[[1, 2], [3, 4], [7]], [[5, 6], [8], [9]]], 8: [[[1, 2, 3, 4], [7, 8], [11]], [[5, 6], [9, 10], [12], [13]]] };
+
+// the double elimination bracket from the playoff matches FTCScout has, or "" if they don't fit one
+function bracketView(po) {
+  const t = me();
+  const caps = new Set(po.flatMap((r) => r.m.teams.filter((x) => x.allianceRole === "Captain").map((x) => x.teamNumber)));
+  const n = Math.max(A.board ? A.board.alliances.length : allianceCount(A.pool.length), caps.size);
+  if (!ROUNDS[n] || po.some((r) => !r.m.series)) return "";
+  const [slots, fin] = bracket(n);
+  if (po.some((r) => r.m.series > slots.length + 3)) return "";
+  // a replayed tie has more than one match in its series, the last one decides
+  const game = (series) => po.filter((r) => r.m.series === series).sort((x, y) => x.m.id - y.m.id).pop();
+  const res = {}, seed = new Map();
+  slots.forEach(([name, a, b], k) => {
+    const r = game(k + 1);
+    if (!r) return;
+    if (typeof a === "number") seed.set(r.red.join(), a);
+    if (typeof b === "number") seed.set(r.blue.join(), b);
+    if (!r.done) return;
+    const s = r.m.scores, redWon = s.red.totalPoints > s.blue.totalPoints;
+    if (s.red.totalPoints === s.blue.totalPoints) return;
+    res["W" + name] = redWon ? r.red : r.blue;
+    res["L" + name] = redWon ? r.blue : r.red;
+  });
+  const nums = (list) => list.map((x) => (x === t ? `<mark>${x}</mark>` : `<span>${x}</span>`)).join("");
+  // one side of a card: the teams if they're known, otherwise where they come from
+  const side = (c, teams, from, right, won) => {
+    const known = teams || res[from];
+    const who = known ? `<em>${seed.get(known.join()) || ""}</em>${nums(known)}`
+      : `<span class="from">${typeof from === "number" ? `Alliance ${from}` : `${from[0] === "W" ? "Winner" : "Loser"} of ${from.slice(1)}`}</span>`;
+    return `<span class="side2 ${c}${won ? " won" : ""}"><i></i><span class="vh">${c}</span><span class="who2 num">${who}</span><b class="num">${right}</b></span>`;
+  };
+  const card = (title, r, a, b) => {
+    let right = ["", ""], won = null;
+    if (r && r.done) {
+      const s = r.m.scores;
+      right = [s.red.totalPoints, s.blue.totalPoints];
+      won = right[0] > right[1] ? 0 : right[1] > right[0] ? 1 : null;
+    } else if (r && r.p !== null) {
+      right = [pct(r.p), pct(1 - r.p)];
+      won = r.p >= 0.5 ? 0 : 1;
+    }
+    const inner = `<span class="bname">${title}${r && !r.done ? " <small>to play</small>" : ""}</span>${side("red", r && r.red, a, right[0], won === 0)}${side("blue", r && r.blue, b, right[1], won === 1)}`;
+    const mine = r && r.mine ? " mine" : "";
+    return r && r.can ? `<button class="bcard${mine}" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
+      : `<div class="bcard${mine}">${inner}</div>`;
+  };
+  const lane = (rounds) => `<div class="bracket">${rounds.map((round) => `<div class="round">${round.map((k) => card(`M${k}`, game(k), slots[k - 1][1], slots[k - 1][2])).join("")}</div>`).join("")}</div>`;
+  // the final: the upper bracket's alliance has to lose twice
+  const finals = po.filter((r) => r.m.series > slots.length).sort((x, y) => x.m.id - y.m.id);
+  const upper = res[fin[0]], lower = res[fin[1]];
+  const wins = (teams) => finals.filter((r) => r.done && teams && (r.m.scores.red.totalPoints > r.m.scores.blue.totalPoints ? r.red : r.blue).join() === teams.join()).length;
+  const champ = wins(upper) >= 1 ? upper : wins(lower) >= 2 ? lower : null;
+  const last = finals.length ? finals.map((r, i) => card(finals.length > 1 ? `Final ${i + 1}` : "Final", r)).join("") : card("Final", null, fin[0], fin[1]);
+  return `<div class="block-head"><h2>Playoffs</h2></div>
+    ${champ ? `<p class="champ">Winner: <b class="num">${nums(champ)}</b></p>` : ""}
+    <h3 class="lane">Final</h3><div class="bracket"><div class="round">${last}</div></div>
+    <h3 class="lane">Upper bracket</h3>${lane(ROUNDS[n][0])}
+    <h3 class="lane">Lower bracket</h3>${lane(ROUNDS[n][1])}
+    <p class="legend">The upper bracket's alliance has to lose the final twice. Swipe sideways for later rounds.</p>`;
+}
+
 function scoutMatches() {
   const t = me();
   const stations = (m, c) => m.teams.filter((x) => x.alliance === c).sort((a, b) => (a.station < b.station ? -1 : 1)).map((x) => x.teamNumber);
@@ -860,9 +923,14 @@ function scoutMatches() {
     }
     about = `<div class="block yours">${lines.map((x) => `<p>${x}</p>`).join("")}</div>`;
   }
-  const left = all.filter((r) => !r.done);
-  if ((scoutShow === "mine" && !my.length) || (scoutShow === "left" && (!left.length || left.length === all.length))) scoutShow = "all";
-  const show = scoutShow === "mine" ? all.filter((r) => r.mine) : scoutShow === "left" ? left : all;
+  const playoff = all.filter((r) => !r.quals);
+  const tree = playoff.length ? bracketView(playoff) : "";
+  const rows = tree ? all.filter((r) => r.quals) : all; // playoffs are drawn as the bracket when they fit one
+  const left = rows.filter((r) => !r.done);
+  if ((scoutShow === "mine" && !my.length) || (scoutShow === "left" && (!left.length || left.length === rows.length))) scoutShow = "all";
+  const some = scoutShow === "mine" ? rows.filter((r) => r.mine) : scoutShow === "left" ? left : rows;
+  // what's coming up first, then the latest result and back from there
+  const show = [...some.filter((r) => !r.done), ...some.filter((r) => r.done).reverse()];
   const nums = (list) => list.map((x) => (x === t ? `<mark>${x}</mark>` : `<span>${x}</span>`)).join("");
   const list = show.map((r) => {
     const s = r.m.scores;
@@ -887,10 +955,12 @@ function scoutMatches() {
   }).join("");
   return `
     ${about}
-    ${my.length || (left.length && left.length < all.length) ? `<div class="chips">${chip("smine", "all", `All ${all.length}`, scoutShow === "all")}${my.length ? chip("smine", "mine", `${t}'s ${all.filter((r) => r.mine).length}`, scoutShow === "mine") : ""}${left.length && left.length < all.length ? chip("smine", "left", `To play ${left.length}`, scoutShow === "left") : ""}</div>` : ""}
-    <div class="cols"><span>Match</span><span>score or win chance</span></div>
+    ${tree}
+    ${tree ? `<div class="block-head"><h2>Qualification matches</h2></div>` : ""}
+    ${my.length || (left.length && left.length < rows.length) ? `<div class="chips">${chip("smine", "all", `All ${rows.length}`, scoutShow === "all")}${my.length ? chip("smine", "mine", `${t}'s ${rows.filter((r) => r.mine).length}`, scoutShow === "mine") : ""}${left.length && left.length < rows.length ? chip("smine", "left", `To play ${left.length}`, scoutShow === "left") : ""}</div>` : ""}
+    <div class="cols"><span>Match, newest first</span><span>score or win chance</span></div>
     <ol class="rows">${list}</ol>
-    <p class="legend">P is playoffs. Tap a match to open it.</p>`;
+    <p class="legend">${tree ? "" : playoff.length ? "P is playoffs. " : ""}Tap a match to open it.</p>`;
 }
 
 function scoutingPage() {
