@@ -83,35 +83,75 @@ function bar(route) {
 
 let query = "";
 
+let opened = null; // the team whose row is open
+
 function rankRows() {
   const q = query.trim().toLowerCase();
   const rows = S.ranked.map((t, i) => [t, i + 1]).filter(([t]) => !q || String(t).includes(q) || nameOf(t).toLowerCase().includes(q));
   if (!rows.length) return `<p class="legend">No team in ${esc(REGIONS[S.region])} matches "${esc(query)}".</p>`;
   return `<ol class="rows">` + rows.map(([t, place]) => `
-    <li${t === me() ? ' class="mine"' : ""}><a class="row" href="#team/${t}">
+    <li id="t${t}" class="${t === me() ? "mine" : ""}${t === opened ? " open" : ""}"><button class="row" data-do="open" data-team="${t}" aria-expanded="${t === opened}">
       <span class="place num">${place}</span>
       <span class="team num">${t}</span>
       <span class="name">${esc(nameOf(t))}</span>
       <span class="rating num">${S.model.strength(t).toFixed(1)}<small>&plusmn;${plusMinus(S.model, t).toFixed(1)}</small></span>
-    </a></li>`).join("") + `</ol>`;
+    </button>${t === opened ? `<div class="drop">${teamBody(t, 5)}</div>` : ""}</li>`).join("") + `</ol>`;
+}
+
+// the strip at the top of Rankings: your team, or where to type it
+function myBar() {
+  const t = me();
+  if (!t) {
+    return `<form class="mybar" id="setme"><label for="mynum">Your team</label>
+      <input id="mynum" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Team number" autocomplete="off">
+      <button class="plain">Save</button>
+      <p>It gets highlighted everywhere, and Match and Alliance start from it.</p></form>`;
+  }
+  const place = S.ranked.indexOf(t) + 1;
+  return `<div class="mybar"><span>Your team</span>
+    <button class="mine-go" data-do="showme"><mark class="num">${t}</mark> ${esc(nameOf(t))}<small>${place ? `${place}${ordinal(place)} of ${S.ranked.length}, rated ${S.model.strength(t).toFixed(1)}` : `hasn't played in ${esc(REGIONS[S.region])} this season`}</small></button>
+    <button class="plain" data-do="unme">Change</button></div>`;
+}
+
+function setMe(value) {
+  const t = Number(String(value).replace(/\D/g, ""));
+  if (!t) return false;
+  settings.set("me", t);
+  return true;
+}
+
+function refreshList() {
+  document.getElementById("list").innerHTML = rankRows();
+  if (opened !== null && document.getElementById("note")) wireNotes(opened, document.getElementById("list"));
 }
 
 function rankings() {
   page.innerHTML = `
+    ${myBar()}
     <div class="search"><input type="search" id="q" placeholder="Team number or name" value="${esc(query)}" aria-label="Find a team"></div>
-    <div id="list">${rankRows()}</div>
-    <p class="legend">Rating is the points a team adds to its alliance in a match, not counting penalties. &plusmn; is how far off it could be, 4 times out of 5.
+    <div id="list"></div>
+    <p class="legend">Tap a team to open it. Rating is the points a team adds to its alliance in a match, not counting penalties. &plusmn; is how far off it could be, 4 times out of 5.
     ${S.matches.length} matches, ${S.ranked.length} teams.</p>`;
+  refreshList();
   document.getElementById("q").addEventListener("input", (e) => {
     query = e.target.value;
-    document.getElementById("list").innerHTML = rankRows();
+    refreshList();
+  });
+  const form = document.getElementById("setme");
+  if (form) form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!setMe(document.getElementById("mynum").value)) return;
+    show();
+    toast(S.played.has(me()) ? `${me()} is your team now.` : `${me()} is saved, but it hasn't played in ${REGIONS[S.region]} this season.`);
   });
 }
 
 // ---- match ----
 
 function matchTeams() {
-  return settings.get("match", { red: ["", ""], blue: ["", ""] });
+  const m = settings.get("match", { red: ["", ""], blue: ["", ""] });
+  if (me() && ![...m.red, ...m.blue].some(Boolean)) m.red[0] = String(me()); // an empty match starts with your team
+  return m;
 }
 
 function predict() {
@@ -192,13 +232,13 @@ function match() {
 
 // ---- team ----
 
-function teamPage(t) {
+// everything about a team under its name: numbers, buttons, notes and its last matches
+function teamBody(t, limit) {
   const info = S.teams.get(t) || {};
   const n = S.played.get(t) || 0;
-  const place = S.ranked.indexOf(t) + 1;
   const ph = S.phases.strength(t);
   const note = notes.get(t);
-  const mine = S.matches.filter((m) => m.red.includes(t) || m.blue.includes(t)).reverse().slice(0, 15);
+  const mine = S.matches.filter((m) => m.red.includes(t) || m.blue.includes(t)).reverse().slice(0, limit);
   const rows = mine.map((m) => {
     const side = m.red.includes(t) ? "red" : "blue", other = side === "red" ? "blue" : "red";
     const diff = m[side + "Total"] - m[other + "Total"];
@@ -209,40 +249,53 @@ function teamPage(t) {
         <div class="quiet">${esc(ev ? ev.name : m.event)}, ${m.level === "Quals" ? "Q" + m.id : "playoffs"}</div></td>
       <td class="sc num"><span class="${side}">${m[side + "Total"]}</span>&ndash;<span class="${other}">${m[other + "Total"]}</span></td></tr>`;
   }).join("");
-  page.innerHTML = `
-    <div class="team-head">
-      <span class="number num">${t === me() ? `<mark>${t}</mark>` : t}</span>
-      <div class="name">${esc(info.name || "Not in the team list")}</div>
-      <div class="quiet">${esc(info.city || "")}${n ? `${info.city ? ", " : ""}${place}${ordinal(place)} of ${S.ranked.length} in ${esc(REGIONS[S.region])}` : ""}</div>
-    </div>
+  return `
     ${n ? `<div class="figures">
       <div><b class="num">${S.model.strength(t).toFixed(1)}</b><span>rating &plusmn;${plusMinus(S.model, t).toFixed(1)}</span></div>
       <div><b class="num">${ph.auto.toFixed(0)}</b><span>auto</span></div>
       <div><b class="num">${ph.tele.toFixed(0)}</b><span>teleop</span></div>
       <div><b class="num">${ph.end.toFixed(0)}</b><span>endgame</span></div>
     </div>` : `<p class="legend">${t} hasn't played in ${esc(REGIONS[S.region])} this season.</p>`}
+    ${info.city && limit < 15 ? `<p class="legend" style="padding-bottom:0">${esc(info.city)}</p>` : ""}
     <div class="actions">
       <button class="plain" data-do="mine" data-team="${t}">${t === me() ? "Not my team" : "This is my team"}</button>
       <button class="plain" data-do="tomatch" data-team="${t}">Put in a match</button>
     </div>
     <div class="block"><h2>Your notes <small id="saved" class="quiet"></small></h2>
-      <textarea class="box" id="note" rows="3" placeholder="What you saw: auto, speed, what breaks">${esc(note.note)}</textarea>
+      <textarea class="box" id="note" rows="${limit < 15 ? 2 : 3}" placeholder="What you saw: auto, speed, what breaks">${esc(note.note)}</textarea>
       <div class="flags">
         <button class="plain" data-flag="want" aria-pressed="${note.flag === "want"}">Want</button>
         <button class="plain" data-flag="avoid" aria-pressed="${note.flag === "avoid"}">Avoid</button>
       </div>
     </div>
-    ${rows ? `<div class="block"><h2>Matches${n > 15 ? `, last 15 of ${n}` : ""}</h2><table class="played">${rows}</table></div>` : ""}`;
+    ${rows ? `<div class="block"><h2>${n > limit ? `Last ${limit} of ${n} matches` : "Matches"}</h2><table class="played">${rows}</table>
+      ${n > limit && limit < 15 ? `<p class="more"><a href="#team/${t}">See more of ${t}'s matches</a></p>` : ""}</div>` : ""}`;
+}
+
+function wireNotes(t, root) {
   const save = (flag) => {
     notes.set(t, document.getElementById("note").value.trim(), flag);
     document.getElementById("saved").textContent = "saved on this phone";
   };
   document.getElementById("note").addEventListener("input", () => save(notes.get(t).flag));
-  page.querySelectorAll("[data-flag]").forEach((b) => b.addEventListener("click", () => {
+  root.querySelectorAll("[data-flag]").forEach((b) => b.addEventListener("click", () => {
     const flag = notes.get(t).flag === b.dataset.flag ? "" : b.dataset.flag;
     save(flag);
-    page.querySelectorAll("[data-flag]").forEach((x) => x.setAttribute("aria-pressed", x.dataset.flag === flag));
+    root.querySelectorAll("[data-flag]").forEach((x) => x.setAttribute("aria-pressed", x.dataset.flag === flag));
   }));
+}
+
+function teamPage(t) {
+  const info = S.teams.get(t) || {};
+  const n = S.played.get(t) || 0;
+  const place = S.ranked.indexOf(t) + 1;
+  page.innerHTML = `
+    <div class="team-head">
+      <span class="number num">${t === me() ? `<mark>${t}</mark>` : t}</span>
+      <div class="name">${esc(info.name || "Not in the team list")}</div>
+      <div class="quiet">${esc(info.city || "")}${n ? `${info.city ? ", " : ""}${place}${ordinal(place)} of ${S.ranked.length} in ${esc(REGIONS[S.region])}` : ""}</div>
+    </div>${teamBody(t, 15)}`;
+  wireNotes(t, page);
 }
 
 function ordinal(n) {
@@ -489,7 +542,8 @@ function regionPage(first) {
   let place = placeOf((S && S.region) || settings.get("region") || "USWA");
   const count = (p) => Object.keys(REGIONS).filter((c) => placeOf(c) === p).length;
   page.innerHTML = `
-    ${first ? `<div class="empty" style="padding-bottom:8px"><h1>Where do you compete?</h1><p>It downloads this season and last season for that region, about 2 MB, and works offline after that.</p></div>` : ""}
+    ${first ? `<div class="empty" style="padding-bottom:8px"><h1>Where do you compete?</h1><p>It downloads this season and last season for that region, about 2 MB, and works offline after that.</p></div>
+      <div class="where-row" style="padding-bottom:0"><input id="firstme" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Your team number (you can skip this)" value="${me() || ""}" autocomplete="off" aria-label="Your team number"></div>` : ""}
     <div class="where-row">
       <select id="place" aria-label="Country or continent">${PLACES.map((p) => `<option value="${p}"${p === place ? " selected" : ""}>${p} (${count(p)})</option>`).join("")}</select>
       <input type="search" id="rq" placeholder="or search every region" aria-label="Find a region">
@@ -508,6 +562,8 @@ function regionPage(first) {
     fill();
   });
   document.getElementById("rq").addEventListener("input", fill);
+  const mine = document.getElementById("firstme");
+  if (mine) mine.addEventListener("input", () => setMe(mine.value) || settings.set("me", null));
 }
 
 // ---- routing ----
@@ -572,6 +628,21 @@ document.addEventListener("click", (e) => {
   }
   const team = Number(el.dataset.team);
   switch (el.dataset.do) {
+    case "open":
+      opened = opened === team ? null : team;
+      refreshList();
+      if (opened !== null) document.getElementById("t" + team).scrollIntoView({ block: "nearest" });
+      break;
+    case "showme": {
+      query = "";
+      opened = me();
+      show();
+      const row = document.getElementById("t" + me());
+      if (row) row.scrollIntoView({ block: "start" });
+      else toast(`${me()} hasn't played in ${REGIONS[S.region]} this season.`);
+      break;
+    }
+    case "unme": settings.set("me", null); show(); document.getElementById("mynum").focus(); break;
     case "back": history.length > 1 ? history.back() : (location.hash = "#rankings"); break;
     case "region": location.hash = "#region"; break;
     case "update": load(S.region, true); break;

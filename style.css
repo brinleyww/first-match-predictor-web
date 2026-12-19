@@ -371,3 +371,25 @@ body.sheet #toast { bottom: 8px; }
 .where-row select { border-color: var(--ink); background-color: var(--paper); font-weight: 650; font-size: 17px; cursor: pointer; }
 .where-row select:focus, .where-row input:focus { border-color: var(--ink); outline: none; }
 .pick[aria-current] { background: var(--field); font-weight: 650; }
+
+/* ---- your team, and rows that open ---- */
+
+.mybar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--rule); }
+.mybar > span, .mybar label { font-size: 13px; color: var(--quiet); }
+.mybar input { min-width: 0; min-height: 44px; border: 1px solid var(--rule); border-radius: 6px; background: var(--field); padding: 0 12px; font-family: var(--numbers); font-stretch: 75%; font-size: 22px; font-weight: 600; }
+.mybar input:focus { border-color: var(--ink); outline: none; }
+.mybar p { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--quiet); }
+.mine-go { min-width: 0; min-height: 44px; background: none; border: 0; padding: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mine-go mark { font-size: 24px; font-weight: 600; margin: 0 6px 0 0; }
+.mine-go small { display: block; color: var(--quiet); font-size: 13px; }
+.mine-go:active { opacity: 0.45; }
+
+button.row { cursor: pointer; }
+.rows li.open { border-bottom: 3px solid var(--ink); }
+.rows li.open > .row { background: var(--field); }
+.drop .figures b { font-size: 26px; }
+.drop .block:last-child { border-bottom: 0; }
+.more { margin: 10px 0 0; }
+.more a { color: inherit; font-weight: 550; text-underline-offset: 3px; }
+button.row { width: 100%; background: none; border: 0; border-radius: 0; text-align: left; color: inherit; }
+.rows li { scroll-margin-top: 122px; }
