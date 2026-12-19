@@ -605,7 +605,7 @@ document.addEventListener("click", (e) => {
 window.addEventListener("hashchange", show);
 // iOS only shows a button's pressed look when something listens for touches
 document.addEventListener("touchstart", () => {}, { passive: true });
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {}); // some in-app browsers don't allow it, the app still works online
 
 const start = settings.get("region");
 if (start) load(start);
