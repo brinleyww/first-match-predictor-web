@@ -19,6 +19,8 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const pct = (p) => (p < 0.01 ? "<1%" : p > 0.99 ? ">99%" : `${Math.round(p * 100)}%`);
 const me = () => settings.get("me");
 const nameOf = (t) => (S.teams.get(t) || {}).name || "";
+// team numbers with each team's name under it
+const named = (list) => list.map((x) => `<span class="tn">${x === me() ? `<mark>${x}</mark>` : `<span class="n">${x}</span>`}<small>${esc(nameOf(x))}</small></span>`).join("");
 const FLAGS = { want: "Want", unsure: "Unsure", avoid: "Avoid" };
 
 function season() {
@@ -704,6 +706,7 @@ function selection() {
     <li class="al${k === turn && !hypothetical ? " now" : ""}">
       <span class="place num">${k + 1}</span>
       <span class="who num">${a.map((t, x) => `<a href="#team/${t}"${x && o.predicted.has(t) ? ' class="likely"' : ""}>${marked(t)}</a>`).join('<i>+</i>')}
+        <small class="names">${a.map((x) => esc(nameOf(x)) || x).join(" + ")}</small>
         <small>${Math.round(o.power[k])} points${k === turn && !hypothetical ? ", picking now" : ""}</small></span>
       <span class="win num">${pct(o.chances[k][0])}</span>
     </li>`).join("");
@@ -926,7 +929,7 @@ function bracketView(po) {
     const losses = po.filter((x) => x.done && x.m.scores.red.totalPoints !== x.m.scores.blue.totalPoints && key(lost(x)) === key(al.teams)).sort((x, y) => x.m.id - y.m.id);
     const left = Math.max(0, 2 - losses.length), end = losses[losses.length - 1];
     const state = champ && key(champ) === key(al.teams) ? "Winner" : left ? "still in" : `out in ${end.m.series > slots.length ? "the Final" : `M${end.m.series}`}`;
-    return `<li class="${al.teams.includes(t) ? "mine " : ""}${left ? "" : "dead"}"><em class="num">${al.seed < 99 ? al.seed : ""}</em><span class="num">${nums(al.teams)}</span>${hearts(left)}<small>${state}</small></li>`;
+    return `<li class="${al.teams.includes(t) ? "mine " : ""}${left ? "" : "dead"}"><em class="num">${al.seed < 99 ? al.seed : ""}</em><span class="num pairs">${named(al.teams)}</span>${hearts(left)}<small>${state}</small></li>`;
   }).join("");
   return `<div class="block-head"><h2>Playoffs</h2></div>
     <h3 class="lane">Lives left</h3>
@@ -1010,7 +1013,7 @@ function scoutMatches() {
       won = r.p >= 0.5 ? "red" : "blue";
     }
     const label = r.label;
-    const line = (c) => `<span class="side2 ${c}${won === c ? " won" : ""}"><i></i><span class="vh">${c}</span><span class="who2 num">${nums(r[c])}</span><b class="num">${right[c]}</b></span>`;
+    const line = (c) => `<span class="side2 ${c}${won === c ? " won" : ""}"><i></i><span class="vh">${c}</span><span class="who2 num pairs">${named(r[c])}</span><b class="num">${right[c]}</b></span>`;
     const inner = `<span class="place num">${label}${r.done || r.p === null ? "" : "<small>to play</small>"}</span>${line("red")}${line("blue")}${r.done || r.p === null ? "" : `<span class="pline">Predicted. ${forecast2(r.p)}.</span>`}`;
     return `<li${r.mine ? ' class="mine"' : ""}>${r.can
       ? `<button class="mrow" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
