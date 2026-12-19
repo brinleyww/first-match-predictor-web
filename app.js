@@ -900,7 +900,8 @@ function bracketView(po) {
     <p class="legend">Lose once and you drop to the lower bracket. Lose twice and you're out.</p>
     ${half("Upper bracket", "no losses yet", ROUNDS[n][0])}
     ${half("Lower bracket", "one loss", ROUNDS[n][1])}
-    <h3 class="lane">Final<small>the upper bracket winner has to lose twice</small></h3>
+    <h3 class="lane">Final</h3>
+    <p class="legend" style="padding-bottom:0">The upper bracket winner needs 1 win. The lower bracket winner has a loss already, so it needs 2.</p>
     <div class="tree"><div class="brow">${last}</div></div>`;
 }
 
