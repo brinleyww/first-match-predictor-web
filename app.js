@@ -74,28 +74,69 @@ function bar(route) {
     top.innerHTML = `<button class="back" data-do="back"><span aria-hidden="true">&lsaquo;</span> Back</button>`;
     return;
   }
-  const where = S ? `${esc(REGIONS[S.region] || S.region)} <small>${S.season}, ${ago(S.when)}</small>` : "FIRST Match Predictor";
+  const where = S ? `<b>${esc(REGIONS[S.region] || S.region)}</b><small>${S.season}, ${ago(S.when)}</small>` : "FIRST Match Predictor";
   top.innerHTML = `<button class="where" data-do="region">${where}</button>` +
-    (S ? `<button class="plain" data-do="update"${busy ? " disabled" : ""}>${busy ? "Updating..." : "Update"}</button>` : "");
+    (S ? `<button class="plain" data-do="update"${busy ? " disabled" : ""}>${busy ? "Updating..." : "Update data"}</button>` : "");
 }
 
 // ---- rankings ----
 
 let query = "";
+let opened = null; // the row that's open: { in: "rankings" | "scout" | "notes", team }
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-let opened = null; // the team whose row is open
+const isOpen = (where, t) => !!opened && opened.in === where && opened.team === t;
+const dropBody = (where, t) => (where === "notes" ? noteDrop(t) : teamBody(t, 5));
+const dropFor = (where, t) => (isOpen(where, t) ? `<div class="drop on"><div class="drop-in">${dropBody(where, t)}</div></div>` : "");
+
+function wireOpen() {
+  const li = page.querySelector("li.open");
+  if (li && opened) wireNotes(opened.team, li);
+}
+
+function shutRow(li) {
+  const d = li.querySelector(".drop");
+  li.classList.remove("open");
+  li.querySelector(".row").setAttribute("aria-expanded", "false");
+  if (!d) return;
+  d.classList.remove("on");
+  setTimeout(() => d.remove(), 260);
+}
+
+// open the row that was tapped and close the one that was open, both sliding
+function toggleRow(li, where, team) {
+  const was = li.parentElement.querySelector("li.open");
+  if (was) shutRow(was);
+  if (was === li) {
+    opened = null;
+    return;
+  }
+  opened = { in: where, team };
+  const old = li.querySelector(".drop");
+  if (old) old.remove();
+  li.classList.add("open");
+  li.querySelector(".row").setAttribute("aria-expanded", "true");
+  li.insertAdjacentHTML("beforeend", `<div class="drop"><div class="drop-in">${dropBody(where, team)}</div></div>`);
+  wireNotes(team, li);
+  const d = li.lastElementChild;
+  d.offsetHeight; // so the slide starts from closed
+  d.classList.add("on");
+  setTimeout(() => {
+    if (li.isConnected && li.classList.contains("open")) li.scrollIntoView({ block: "nearest", behavior: calm.matches ? "auto" : "smooth" });
+  }, 270);
+}
 
 function rankRows() {
   const q = query.trim().toLowerCase();
   const rows = S.ranked.map((t, i) => [t, i + 1]).filter(([t]) => !q || String(t).includes(q) || nameOf(t).toLowerCase().includes(q));
   if (!rows.length) return `<p class="legend">No team in ${esc(REGIONS[S.region])} matches "${esc(query)}".</p>`;
   return `<ol class="rows">` + rows.map(([t, place]) => `
-    <li id="t${t}" class="${t === me() ? "mine" : ""}${t === opened ? " open" : ""}"><button class="row" data-do="open" data-team="${t}" aria-expanded="${t === opened}">
+    <li id="t${t}" class="${t === me() ? "mine" : ""}${isOpen("rankings", t) ? " open" : ""}"><button class="row" data-do="open" data-in="rankings" data-team="${t}" aria-expanded="${isOpen("rankings", t)}">
       <span class="place num">${place}</span>
       <span class="team num">${t}</span>
       <span class="name">${esc(nameOf(t))}</span>
       <span class="rating num">${S.model.strength(t).toFixed(1)}<small>&plusmn;${plusMinus(S.model, t).toFixed(1)}</small></span>
-    </button>${t === opened ? `<div class="drop">${teamBody(t, 5)}</div>` : ""}</li>`).join("") + `</ol>`;
+    </button>${dropFor("rankings", t)}</li>`).join("") + `</ol>`;
 }
 
 // the strip at the top of Rankings: your team, or where to type it
@@ -104,8 +145,7 @@ function myBar() {
   if (!t) {
     return `<form class="mybar" id="setme"><label for="mynum">Your team</label>
       <input id="mynum" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Team number" autocomplete="off">
-      <button class="plain">Save</button>
-      <p>It gets highlighted everywhere, and Match and Alliance start from it.</p></form>`;
+      <button class="plain">Save</button></form>`;
   }
   const place = S.ranked.indexOf(t) + 1;
   return `<div class="mybar"><span>Your team</span>
@@ -122,16 +162,15 @@ function setMe(value) {
 
 function refreshList() {
   document.getElementById("list").innerHTML = rankRows();
-  if (opened !== null && document.getElementById("note")) wireNotes(opened, document.getElementById("list"));
+  wireOpen();
 }
 
 function rankings() {
   page.innerHTML = `
     ${myBar()}
-    <div class="search"><input type="search" id="q" placeholder="Team number or name" value="${esc(query)}" aria-label="Find a team"></div>
+    <div class="search"><input type="search" id="q" placeholder="Search for team" value="${esc(query)}" aria-label="Search for team"></div>
     <div id="list"></div>
-    <p class="legend">Tap a team to open it. Rating is the points a team adds to its alliance in a match, not counting penalties. &plusmn; is how far off it could be, 4 times out of 5.
-    ${S.matches.length} matches, ${S.ranked.length} teams.</p>`;
+    <p class="legend">Rating is points added per match, penalties not counted.</p>`;
   refreshList();
   document.getElementById("q").addEventListener("input", (e) => {
     query = e.target.value;
@@ -142,7 +181,7 @@ function rankings() {
     e.preventDefault();
     if (!setMe(document.getElementById("mynum").value)) return;
     show();
-    toast(S.played.has(me()) ? `${me()} is your team now.` : `${me()} is saved, but it hasn't played in ${REGIONS[S.region]} this season.`);
+    toast(S.played.has(me()) ? `${me()} saved.` : `${me()} saved. No matches here yet.`);
   });
 }
 
@@ -163,11 +202,11 @@ function predict() {
   const out = document.getElementById("result");
   const all = [...red, ...blue];
   if (all.some((t) => !Number.isInteger(t) || t <= 0)) {
-    out.innerHTML = `<p class="legend">Type two teams on each side.</p>`;
+    out.innerHTML = `<p class="legend">Enter two teams per side.</p>`;
     return;
   }
   if (new Set(all).size < 4) {
-    out.innerHTML = `<p class="legend">The same team is in there twice.</p>`;
+    out.innerHTML = `<p class="legend">Same team twice.</p>`;
     return;
   }
   const [r, rLo, rHi] = scoreRange(S.model, red);
@@ -191,7 +230,7 @@ function predict() {
       <div class="who ${redFav ? "red" : "blue"}">${redFav ? "Red" : "Blue"} wins ${pct(chance)}${range} of the time</div>
       <p class="trust" style="color:inherit;font-size:16px"><b>${trust}.</b> ${esc(how)}</p>
       ${rough.map((x) => `<p>${esc(x)}</p>`).join("")}
-      <p>Scores are without penalties.</p>
+      <p>Penalties not counted.</p>
     </div>
     <div class="actions"><button class="plain" data-do="swap">Swap sides</button><button class="plain" data-do="clear">Clear</button></div>`;
 }
@@ -232,12 +271,35 @@ function match() {
 
 // ---- team ----
 
+// things you end up writing about most robots, to tap instead of type
+const TAGS = ["strong auto", "no auto", "fast cycles", "slow cycles", "good defense", "good drivers", "reliable endgame", "breaks down"];
+
+// a tag counts only as a whole item between commas, never as part of a word
+const tagIn = (tag) => new RegExp(`(^|[,\\n])[ \\t]*${tag}[ \\t]*(?=,|\\n|$)`, "i");
+
+// a team's flag and note on one line, for lists
+function snip(t, none = "") {
+  const v = notes.get(t);
+  const flag = v.flag ? `<b>${v.flag === "want" ? "Want" : "Avoid"}.</b> ` : "";
+  return flag + (v.note ? esc(v.note) : flag ? "" : none);
+}
+
+function noteBlock(t, rows = 3) {
+  const v = notes.get(t);
+  return `<div class="block">
+      <div class="note-head"><h2>Your notes <small class="saved quiet"></small></h2>
+        <div class="pair" role="group" aria-label="Would you pick this team">
+          <button data-flag="want" aria-pressed="${v.flag === "want"}">Want</button><button data-flag="avoid" aria-pressed="${v.flag === "avoid"}">Avoid</button>
+        </div></div>
+      <textarea class="box note" rows="${rows}" aria-label="Notes on ${t}" placeholder="Auto, speed, what breaks">${esc(v.note)}</textarea>
+      <div class="tags" aria-label="Quick tags">${TAGS.map((x) => `<button class="tag" data-tag="${x}" aria-pressed="${tagIn(x).test(v.note)}">${x}</button>`).join("")}</div>
+    </div>`;
+}
+
 // everything about a team under its name: numbers, buttons, notes and its last matches
 function teamBody(t, limit) {
   const info = S.teams.get(t) || {};
   const n = S.played.get(t) || 0;
-  const ph = S.phases.strength(t);
-  const note = notes.get(t);
   const mine = S.matches.filter((m) => m.red.includes(t) || m.blue.includes(t)).reverse().slice(0, limit);
   const rows = mine.map((m) => {
     const side = m.red.includes(t) ? "red" : "blue", other = side === "red" ? "blue" : "red";
@@ -249,39 +311,54 @@ function teamBody(t, limit) {
         <div class="quiet">${esc(ev ? ev.name : m.event)}, ${m.level === "Quals" ? "Q" + m.id : "playoffs"}</div></td>
       <td class="sc num"><span class="${side}">${m[side + "Total"]}</span>&ndash;<span class="${other}">${m[other + "Total"]}</span></td></tr>`;
   }).join("");
-  return `
-    ${n ? `<div class="figures">
+  let figures = `<p class="legend">No matches in ${esc(REGIONS[S.region])} this season.</p>`;
+  if (n) {
+    const ph = S.phases.strength(t);
+    figures = `<div class="figures">
       <div><b class="num">${S.model.strength(t).toFixed(1)}</b><span>rating &plusmn;${plusMinus(S.model, t).toFixed(1)}</span></div>
       <div><b class="num">${ph.auto.toFixed(0)}</b><span>auto</span></div>
       <div><b class="num">${ph.tele.toFixed(0)}</b><span>teleop</span></div>
       <div><b class="num">${ph.end.toFixed(0)}</b><span>endgame</span></div>
-    </div>` : `<p class="legend">${t} hasn't played in ${esc(REGIONS[S.region])} this season.</p>`}
+    </div>`;
+  }
+  return `
+    ${figures}
     ${info.city && limit < 15 ? `<p class="legend" style="padding-bottom:0">${esc(info.city)}</p>` : ""}
-    <div class="actions">
+    ${limit < 15 ? "" : `<div class="actions">
       <button class="plain" data-do="mine" data-team="${t}">${t === me() ? "Not my team" : "This is my team"}</button>
       <button class="plain" data-do="tomatch" data-team="${t}">Put in a match</button>
-    </div>
-    <div class="block"><h2>Your notes <small id="saved" class="quiet"></small></h2>
-      <textarea class="box" id="note" rows="${limit < 15 ? 2 : 3}" placeholder="What you saw: auto, speed, what breaks">${esc(note.note)}</textarea>
-      <div class="flags">
-        <button class="plain" data-flag="want" aria-pressed="${note.flag === "want"}">Want</button>
-        <button class="plain" data-flag="avoid" aria-pressed="${note.flag === "avoid"}">Avoid</button>
-      </div>
-    </div>
-    ${rows ? `<div class="block"><h2>${n > limit ? `Last ${limit} of ${n} matches` : "Matches"}</h2><table class="played">${rows}</table>
-      ${n > limit && limit < 15 ? `<p class="more"><a href="#team/${t}">See more of ${t}'s matches</a></p>` : ""}</div>` : ""}`;
+    </div>`}
+    ${noteBlock(t, limit < 15 ? 2 : 3)}
+    ${rows ? `<div class="block"><h2>${n > limit ? `Last ${limit} of ${n} matches` : "Matches"}</h2><table class="played">${rows}</table></div>` : ""}
+    ${limit < 15 ? `<div class="links"><button data-do="tomatch" data-team="${t}">Put in a match</button><a href="#team/${t}">Open full page</a></div>` : ""}`;
 }
 
+// the note box, tags and Want / Avoid inside root save as you go, and every list on screen keeps up
 function wireNotes(t, root) {
+  const box = root.querySelector(".note");
+  if (!box) return;
   const save = (flag) => {
-    notes.set(t, document.getElementById("note").value.trim(), flag);
-    document.getElementById("saved").textContent = "saved on this phone";
+    notes.set(t, box.value.trim(), flag);
+    root.querySelector(".saved").textContent = "saved on this phone";
+    root.querySelectorAll("[data-tag]").forEach((b) => b.setAttribute("aria-pressed", tagIn(b.dataset.tag).test(box.value)));
+    root.querySelectorAll("[data-flag]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.flag === flag));
+    document.querySelectorAll(`[data-snip="${t}"]`).forEach((el) => (el.innerHTML = snip(t, el.dataset.none || "")));
+    const chips = document.getElementById("nchips");
+    if (chips) chips.innerHTML = noteChips();
+    const count = document.getElementById("scouted");
+    if (count) count.textContent = scoutedLine();
+    const copy = document.getElementById("ncopy");
+    if (copy) copy.hidden = !Object.keys(notes.all).length;
+    const shown = document.getElementById("sfilter");
+    if (shown) for (const o of shown.options) o.textContent = showLabel(o.value);
   };
-  document.getElementById("note").addEventListener("input", () => save(notes.get(t).flag));
-  root.querySelectorAll("[data-flag]").forEach((b) => b.addEventListener("click", () => {
-    const flag = notes.get(t).flag === b.dataset.flag ? "" : b.dataset.flag;
-    save(flag);
-    root.querySelectorAll("[data-flag]").forEach((x) => x.setAttribute("aria-pressed", x.dataset.flag === flag));
+  box.addEventListener("input", () => save(notes.get(t).flag));
+  root.querySelectorAll("[data-flag]").forEach((b) => b.addEventListener("click", () => save(notes.get(t).flag === b.dataset.flag ? "" : b.dataset.flag)));
+  root.querySelectorAll("[data-tag]").forEach((b) => b.addEventListener("click", () => {
+    const tag = b.dataset.tag, m = tagIn(tag).exec(box.value);
+    if (m) box.value = (box.value.slice(0, m.index) + box.value.slice(m.index + m[0].length)).replace(/^[,\s]+/, "");
+    else box.value = box.value.trim() ? `${box.value.trim()}, ${tag}` : tag;
+    save(notes.get(t).flag);
   }));
 }
 
@@ -305,18 +382,77 @@ function ordinal(n) {
 
 // ---- notes ----
 
-function notesPage() {
-  const all = Object.entries(notes.all).map(([t, v]) => [Number(t), v]).sort((a, b) => a[0] - b[0]);
-  if (!all.length) {
-    page.innerHTML = `<div class="empty"><h1>No notes yet</h1><p>Open a team from Rankings and write down what you see in the pits or from the stands. Notes stay on this phone.</p></div>`;
-    return;
+let noteFilter = "all", noteQuery = "";
+let lastNote = null; // [team, note] of the one just deleted, for Undo
+
+function noteChips() {
+  const all = Object.values(notes.all);
+  const n = (f) => all.filter((v) => v.flag === f).length;
+  return [["all", `All ${all.length}`], ["want", `Want ${n("want")}`], ["avoid", `Avoid ${n("avoid")}`]].map(([k, label]) =>
+    `<button class="chip" data-do="nfilter" data-k="${k}" aria-pressed="${k === noteFilter}">${label}</button>`).join("");
+}
+
+// what opens under a note: the note itself, and the way to the team or to delete it
+function noteDrop(t) {
+  return `${noteBlock(t, 3)}
+    <div class="links"><a href="#team/${t}">Open ${t}</a><button data-do="delnote" data-team="${t}">Delete note</button></div>`;
+}
+
+function noteRows() {
+  const q = noteQuery.trim().toLowerCase();
+  const have = new Set(Object.keys(notes.all).map(Number));
+  if (opened && opened.in === "notes") have.add(opened.team);
+  const rows = [...have].sort((a, b) => a - b).filter((t) => {
+    if (isOpen("notes", t)) return true;
+    const v = notes.get(t);
+    if (noteFilter !== "all" && v.flag !== noteFilter) return false;
+    return !q || String(t).includes(q) || nameOf(t).toLowerCase().includes(q) || v.note.toLowerCase().includes(q);
+  });
+  // teams you could start a note on
+  let hits = [];
+  if (q) {
+    hits = [...S.teams.keys()].filter((t) => !have.has(t) && (String(t).startsWith(q) || nameOf(t).toLowerCase().includes(q))).sort((a, b) => a - b).slice(0, 5);
+    if (/^\d{1,5}$/.test(q) && Number(q) > 0 && !have.has(Number(q)) && !hits.includes(Number(q))) hits.unshift(Number(q));
   }
-  page.innerHTML = `<ol class="rows">` + all.map(([t, v]) => `
-    <li${t === me() ? ' class="mine"' : ""}><a class="row" href="#team/${t}" style="grid-template-columns:78px 1fr auto">
+  const add = hits.map((t) => `<button class="hit" data-do="addnote" data-team="${t}">
+    <b class="num">${t}</b><span>${esc(nameOf(t) || "Not in the team list")}</span><small>Add a note</small></button>`).join("");
+  const list = rows.map((t) => `
+    <li id="n${t}" class="${t === me() ? "mine" : ""}${isOpen("notes", t) ? " open" : ""}"><button class="row two" data-do="open" data-in="notes" data-team="${t}" aria-expanded="${isOpen("notes", t)}" style="grid-template-columns:78px 1fr">
       <span class="team num">${t}</span>
-      <span class="name">${esc(v.note || nameOf(t))}</span>
-      <span class="quiet">${v.flag ? esc(v.flag) : ""}</span>
-    </a></li>`).join("") + `</ol>`;
+      <span class="name">${esc(nameOf(t) || "Team " + t)}<small data-snip="${t}" data-none="Nothing written yet">${snip(t, "Nothing written yet")}</small></span>
+    </button>${dropFor("notes", t)}</li>`).join("");
+  if (!list && !add) {
+    return have.size ? `<p class="legend">No note matches that.</p>`
+      : `<div class="empty"><h1>No notes yet</h1><p>Search a team to start one.</p></div>`;
+  }
+  return `<div id="nhits">${add}</div><ol class="rows">${list}</ol>`;
+}
+
+function refreshNotes() {
+  document.getElementById("nlist").innerHTML = noteRows();
+  wireOpen();
+}
+
+function notesPage() {
+  const any = Object.keys(notes.all).length;
+  page.innerHTML = `
+    <div class="search"><input type="search" id="nq" placeholder="Search for team" value="${esc(noteQuery)}" aria-label="Search for team to add a note" autocomplete="off"></div>
+    <div class="chips" id="nchips">${noteChips()}</div>
+    <div id="nlist"></div>
+    <div class="actions" id="ncopy"${any ? "" : " hidden"}><button class="plain" data-do="copynotes">Copy all notes</button></div>
+    <p class="legend">Saved on this phone only.</p>`;
+  refreshNotes();
+  document.getElementById("nq").addEventListener("input", (e) => {
+    noteQuery = e.target.value;
+    refreshNotes();
+  });
+}
+
+function copyNotes() {
+  const all = Object.entries(notes.all).map(([t, v]) => [Number(t), v]).sort((a, b) => a[0] - b[0]);
+  const text = all.map(([t, v]) => `${t} ${S ? nameOf(t) : ""}`.trim() + (v.flag ? ` [${v.flag}]` : "") + (v.note ? `: ${v.note}` : "")).join("\n");
+  const done = navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error("no clipboard"));
+  done.then(() => toast("Copied."), () => toast("Couldn't copy."));
 }
 
 // ---- alliance selection ----
@@ -366,14 +502,14 @@ function openEvent(code) {
   let order, source;
   if (ahead) {
     order = ahead.order;
-    source = ahead.left === null ? "Seeds are predicted with random schedules, the match schedule isn't out yet."
-      : `Seeds are predicted from the ${ahead.played} quals matches played and the ${ahead.left} still to play.`;
+    source = ahead.left === null ? "Seeds are predicted, the schedule isn't out."
+      : `Seeds predicted: ${ahead.played} quals played, ${ahead.left} to go.`;
   } else {
     const done = read(event.matches || []).done;
     order = finalOrder(pool, done, base, (t) => S.model.strength(t));
-    source = !done.size ? "Seeds are guessed from the ratings."
-      : base ? "Seeds are from league results: each team's best 10 league meet matches and this event."
-      : "Seeds are from the quals rankings.";
+    source = !done.size ? "Seeds guessed from ratings."
+      : base ? "Seeds from league results."
+      : "Seeds from quals rankings.";
   }
   const board = new Board(order, n, 1, undefined, links(S.matches, code, order, (t) => (S.teams.get(t) || {}).city));
   for (const [team, k] of savedPicks(code)) {
@@ -403,7 +539,7 @@ function record(team) {
     savedPicks(A.event.code, A.log);
     A.seat = null;
   }
-  alliancePage();
+  scoutingPage();
   if (!A.said) toast(`Alliance ${k + 1} picked ${team}.`, "undo");
 }
 
@@ -413,14 +549,14 @@ function undoPick() {
   savedPicks(A.event.code, A.log);
   A.seat = null;
   A.said = "";
-  alliancePage();
+  scoutingPage();
   document.getElementById("toast").hidden = true;
 }
 
 function restart() {
   savedPicks(A.event.code, []);
   A = null;
-  alliancePage();
+  scoutingPage();
 }
 
 const marked = (t) => (t === me() ? `<mark>${t}</mark>` : t);
@@ -428,33 +564,33 @@ const span = (lo, hi) => (Math.round(hi * 100) - Math.round(lo * 100) >= 4 ? ` <
 
 function yours() {
   const t = me(), b = A.board;
-  if (!t) return `<p class="legend">Open your team from Rankings and mark it as yours to see your best picks here.</p>`;
+  if (!t) return `<p class="legend">Set your team in Rankings to see your best picks.</p>`;
   if (!b.order.includes(t)) return `<p class="legend">${t} isn't at this event.</p>`;
   const lines = [];
   const on = b.where(t);
   if (A.ahead && !b.picksMade()) {
     const s = A.ahead.teams.get(t);
     const where = s.low === s.high ? `${s.low}${ordinal(s.low)}` : `${s.low}${ordinal(s.low)} to ${s.high}${ordinal(s.high)}`;
-    lines.push(`Quals aren't over. ${t} should seed ${where}, and is a captain ${pct(s.captain)} of the time.`);
+    lines.push(`Quals still going. Should seed ${where}, captain ${pct(s.captain)}.`);
   } else if (on !== null) {
     lines.push(b.alliances[on][0] === t ? `${t} is the captain of alliance ${on + 1}.` : `${t} is on alliance ${on + 1}.`);
   } else {
     lines.push(`${t} is seed ${b.order.indexOf(t) + 1}.`);
   }
   const [w, lo, hi] = A.odds.team.get(t);
-  lines.push(`It wins the event ${pct(w)}${span(lo, hi)} of the time, counting every way selection could go.`);
+  lines.push(`Wins the event ${pct(w)}${span(lo, hi)}.`);
   const picked = A.odds.picked.get(t);
   if (picked >= 0.005 && (on === null || b.alliances[on].length === 1)) {
     const by = A.odds.by.get(t);
-    lines.push(`It gets picked ${pct(picked)} of the time, most often by alliance ${by.indexOf(Math.max(...by)) + 1}.`);
+    lines.push(`Picked ${pct(picked)}, mostly by alliance ${by.indexOf(Math.max(...by)) + 1}.`);
   }
   let options = "";
   if (A.plan && A.plan.options.length) {
-    lines.push(`It picks as a captain ${pct(A.plan.turn)} of the time. Then these are the best picks.`);
+    lines.push(`Captain ${pct(A.plan.turn)}. Best picks:`);
     options = `<div class="cols"><span>pick</span><span>you win the event</span></div><ol class="rows">` + A.plan.options.map((o) => `
       <li><a class="row cand" href="#team/${o.team}">
         <span class="team num">${o.team}</span>
-        <span class="name">${esc(nameOf(o.team))}<small>${flagged(o.team)}still there ${pct(o.left)} of the time</small></span>
+        <span class="name">${esc(nameOf(o.team))}<small>${flagged(o.team)}still there ${pct(o.left)}</small></span>
         <span class="rating num">${o.win < 0.1 ? (o.win * 100).toFixed(1) + "%" : pct(o.win)}</span>
       </a></li>`).join("") + `</ol>`;
   }
@@ -466,19 +602,9 @@ function flagged(t) {
   return f ? `<b>${f === "want" ? "Want" : "Avoid"}.</b> ` : "";
 }
 
-function alliancePage() {
-  const code = currentEvent();
-  if (!code) {
-    page.innerHTML = `<div class="empty"><h1>No events with a team list yet</h1><p>Events show up here once FTCScout has their teams. Tap Update when you're online.</p></div>`;
-    return;
-  }
-  openEvent(code);
-  const e = A.event, b = A.board;
-  const head = `<button class="event" data-do="events"><b>${esc(e.name)}</b><small>${day(e.start)}, ${kind(e.type)}, ${A.pool.length} teams</small><span>Change</span></button>`;
-  if (!b) {
-    page.innerHTML = head + `<p class="legend">${A.pool.length ? `${A.pool.length} teams isn't enough for alliance selection.` : "FTCScout has no team list for this event yet. Tap Update when you're online."}</p>`;
-    return;
-  }
+function selection() {
+  const b = A.board;
+  if (!b) return `<p class="legend">${A.pool.length ? "Not enough teams for alliance selection." : "No team list yet."}</p>`;
   workOut();
   const o = A.odds;
   const turn = b.turn();
@@ -507,19 +633,146 @@ function alliancePage() {
   const picking = seat === null ? `<p class="legend">Every alliance is full.</p>` : `
     <div class="seats"><span>Picking for alliance</span>${b.alliances.map((a, k) =>
       `<button class="plain" data-do="seat" data-k="${k}" aria-pressed="${k === seat}"${a.length >= b.size ? " disabled" : ""}>${k + 1}</button>`).join("")}</div>`;
-  page.innerHTML = `${head}
-    <p class="legend">${A.source}${hypothetical ? " These are the likeliest captains." : ""}</p>
+  return `
+    <p class="legend">${A.source}</p>
     <div class="cols"><span>Alliance</span><span>wins the event</span></div>
     <ol class="rows">${rows}</ol>
-    <p class="legend">Grey teams are the likeliest picks that haven't been made yet. If a captain picks a captain below it, everyone below moves up. Points are what the alliance should score in a match.</p>
+    <p class="legend">Grey is a likely pick, not made yet. Points are the expected match score.</p>
     <div class="block-head"><h2>Your team</h2></div>
     ${yours()}
     <div class="block-head"><h2>Still available, ${left.length} teams</h2></div>
     ${picking}
     ${A.said ? `<p class="error">${esc(A.said)}</p>` : ""}
     ${A.log.length ? `<div class="actions"><button class="plain" data-do="undo">Undo ${A.log[A.log.length - 1][0]}</button><button class="plain" data-do="restart">Start over</button></div>` : ""}
-    <ol class="rows">${avail}</ol>
-    <p class="legend">Teams are in seed order. Tap Pick when a team is chosen and everything above updates.</p>`;
+    <ol class="rows">${avail}</ol>`;
+}
+
+// ---- scouting: the teams and matches of one event ----
+
+let scoutFilter = "all", scoutMine = false;
+const chip = (act, k, label, on) => `<button class="chip" data-do="${act}" data-k="${k}" aria-pressed="${on}">${label}</button>`;
+
+const SHOW = { all: "All teams", none: "No notes yet", want: "Want", avoid: "Avoid" };
+const scoutKeep = { all: () => true, want: (t) => notes.get(t).flag === "want", avoid: (t) => notes.get(t).flag === "avoid", none: (t) => !notes.all[t] };
+const showLabel = (k) => `${SHOW[k]} (${A.pool.filter(scoutKeep[k]).length})`;
+
+function scoutedLine() {
+  const n = A.pool.filter((t) => notes.all[t]).length;
+  return `Notes on ${n} of ${A.pool.length} teams.`;
+}
+
+function scoutTeams() {
+  const pool = A.pool;
+  if (!pool.length) return `<p class="legend">No team list yet.</p>`;
+  const phase = (t, k) => (S.played.has(t) ? S.phases.strength(t)[k] : 0);
+  const by = { rating: (t) => S.model.strength(t), auto: (t) => phase(t, "auto"), tele: (t) => phase(t, "tele"), end: (t) => phase(t, "end") };
+  const names = { rating: "Rating", auto: "Auto", tele: "Teleop", end: "Endgame", seed: "Seed" };
+  let sort = settings.get("scoutSort", "rating");
+  if (!(sort in names) || (sort === "seed" && !A.board)) sort = "rating";
+  const order = sort === "seed" ? A.board.order.filter((t) => pool.includes(t)) : [...pool].sort((a, b) => by[sort](b) - by[sort](a) || a - b);
+  const keep = scoutKeep;
+  const rows = order.map((t, i) => [t, i + 1]).filter(([t]) => keep[scoutFilter](t) || isOpen("scout", t));
+  const value = (t) => (sort === "rating" || sort === "seed" ? S.model.strength(t).toFixed(1) : by[sort](t).toFixed(0));
+  const list = rows.map(([t, place]) => `
+    <li id="s${t}" class="${t === me() ? "mine" : ""}${isOpen("scout", t) ? " open" : ""}"><button class="row two" data-do="open" data-in="scout" data-team="${t}" aria-expanded="${isOpen("scout", t)}">
+      <span class="place num">${place}</span>
+      <span class="team num">${t}</span>
+      <span class="name">${esc(nameOf(t))}<small data-snip="${t}" data-none="No notes yet">${snip(t, "No notes yet")}</small></span>
+      <span class="rating num">${value(t)}</span>
+    </button>${dropFor("scout", t)}</li>`).join("");
+  return `
+    <p class="legend" id="scouted">${scoutedLine()}</p>
+    <div class="pickers">
+      <label>Sort by<select id="ssort">${Object.keys(names).filter((k) => k !== "seed" || A.board).map((k) => `<option value="${k}"${k === sort ? " selected" : ""}>${names[k]}</option>`).join("")}</select></label>
+      <label>Show<select id="sfilter">${Object.keys(SHOW).map((k) => `<option value="${k}"${k === scoutFilter ? " selected" : ""}>${showLabel(k)}</option>`).join("")}</select></label>
+    </div>
+    <div class="cols"><span>Team</span><span>${sort === "seed" ? "rating" : names[sort].toLowerCase()}</span></div>
+    ${list ? `<ol class="rows">${list}</ol>` : `<p class="legend">No teams.</p>`}`;
+}
+
+function scoutMatches() {
+  const t = me();
+  const stations = (m, c) => m.teams.filter((x) => x.alliance === c).sort((a, b) => (a.station < b.station ? -1 : 1)).map((x) => x.teamNumber);
+  let playoffs = 0;
+  const all = [...(A.event.matches || [])].filter((m) => m.teams && m.teams.length)
+    .sort((a, b) => (a.tournamentLevel === "Quals" ? 0 : 1) - (b.tournamentLevel === "Quals" ? 0 : 1) || a.id - b.id)
+    .map((m) => {
+      const red = stations(m, "Red"), blue = stations(m, "Blue");
+      const done = !!(m.hasBeenPlayed && m.scores && m.scores.red);
+      const can = red.length === 2 && blue.length === 2 && new Set([...red, ...blue]).size === 4;
+      const quals = m.tournamentLevel === "Quals";
+      return { m, red, blue, done, can, quals, label: quals ? `Q${m.id}` : `P${++playoffs}`,
+               counts: !m.teams.some((x) => x.teamNumber === t && x.surrogate), p: !done && can ? winRange(S.model, red, blue)[0] : null,
+               mine: red.includes(t) ? "red" : blue.includes(t) ? "blue" : null };
+    });
+  if (!all.length) return `<p class="legend">Schedule isn't out yet.</p>`;
+  const my = all.filter((r) => r.mine && r.quals && r.counts);
+  let about = "";
+  if (my.length) {
+    const played = my.filter((r) => r.done), left = my.filter((r) => !r.done);
+    const won = played.filter((r) => { const s = r.m.scores, o = r.mine === "red" ? "blue" : "red"; return s[r.mine].totalPoints > s[o].totalPoints; }).length;
+    const lines = [`${t}: won ${won} of ${played.length}, ${left.length} to go.`];
+    const rated = left.filter((r) => r.p !== null);
+    if (rated.length) {
+      const wins = rated.reduce((sum, r) => sum + (r.mine === "red" ? r.p : 1 - r.p), 0);
+      const next = rated[0], side = next.mine, other = side === "red" ? "blue" : "red";
+      lines.push(`Expect about ${wins.toFixed(1)} more ${wins.toFixed(1) === "1.0" ? "win" : "wins"}.`);
+      lines.push(`Next: ${next.label} with ${next[side].find((x) => x !== t)} vs ${next[other].join(" and ")}, ${pct(side === "red" ? next.p : 1 - next.p)} to win.`);
+    }
+    about = `<div class="block yours">${lines.map((x) => `<p>${x}</p>`).join("")}</div>`;
+  }
+  const show = scoutMine && my.length ? all.filter((r) => r.mine) : all;
+  const nums = (list) => list.map((x) => (x === t ? `<mark>${x}</mark>` : `<span>${x}</span>`)).join("");
+  const list = show.map((r) => {
+    const s = r.m.scores;
+    // what each side has on the right: its score, or how often it should win
+    const right = { red: "", blue: "" };
+    let won = null;
+    if (r.done) {
+      right.red = s.red.totalPoints;
+      right.blue = s.blue.totalPoints;
+      won = right.red > right.blue ? "red" : right.blue > right.red ? "blue" : null;
+    } else if (r.p !== null) {
+      right.red = pct(r.p);
+      right.blue = pct(1 - r.p);
+      won = r.p >= 0.5 ? "red" : "blue";
+    }
+    const label = r.label;
+    const line = (c) => `<span class="side2 ${c}${won === c ? " won" : ""}"><i></i><span class="vh">${c}</span><span class="who2 num">${nums(r[c])}</span><b class="num">${right[c]}</b></span>`;
+    const inner = `<span class="place num">${label}${r.done || r.p === null ? "" : "<small>to play</small>"}</span>${line("red")}${line("blue")}`;
+    return `<li>${r.can
+      ? `<button class="mrow" data-do="loadmatch" data-red="${r.red.join(",")}" data-blue="${r.blue.join(",")}" title="Open in Match">${inner}</button>`
+      : `<div class="mrow">${inner}</div>`}</li>`;
+  }).join("");
+  return `
+    ${about}
+    ${my.length ? `<div class="chips">${chip("smine", "0", `All ${all.length}`, !scoutMine)}${chip("smine", "1", `${t}'s matches ${all.filter((r) => r.mine).length}`, scoutMine)}</div>` : ""}
+    <div class="cols"><span>Match</span><span>score or win chance</span></div>
+    <ol class="rows">${list}</ol>
+    <p class="legend">P is playoffs. Tap a match to open it.</p>`;
+}
+
+function scoutingPage() {
+  const code = currentEvent();
+  if (!code) {
+    page.innerHTML = `<div class="empty"><h1>No events yet</h1><p>Try Update data when you're online.</p></div>`;
+    return;
+  }
+  openEvent(code);
+  const e = A.event;
+  let view = settings.get("scout", "teams");
+  if (!["teams", "matches", "picks"].includes(view)) view = "teams";
+  const seg = [["teams", "Teams"], ["matches", "Matches"], ["picks", "Selection"]].map(([k, label]) =>
+    `<button data-do="scout" data-k="${k}" aria-pressed="${k === view}">${label}</button>`).join("");
+  page.innerHTML = `<button class="event" data-do="events"><b>${esc(e.name)}</b><small>${day(e.start)}, ${kind(e.type)}, ${A.pool.length} teams</small><span>Change</span></button>
+    <div class="seg">${seg}</div>
+    <div id="scout">${view === "matches" ? scoutMatches() : view === "picks" ? selection() : scoutTeams()}</div>`;
+  wireOpen();
+  const pickers = { ssort: (v) => settings.set("scoutSort", v), sfilter: (v) => (scoutFilter = v) };
+  for (const id in pickers) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", () => { pickers[id](el.value); scoutingPage(); document.getElementById(id).focus({ preventScroll: true }); });
+  }
 }
 
 function eventPage() {
@@ -542,11 +795,11 @@ function regionPage(first) {
   let place = placeOf((S && S.region) || settings.get("region") || "USWA");
   const count = (p) => Object.keys(REGIONS).filter((c) => placeOf(c) === p).length;
   page.innerHTML = `
-    ${first ? `<div class="empty" style="padding-bottom:8px"><h1>Where do you compete?</h1><p>It downloads this season and last season for that region, about 2 MB, and works offline after that.</p></div>
-      <div class="where-row" style="padding-bottom:0"><input id="firstme" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Your team number (you can skip this)" value="${me() || ""}" autocomplete="off" aria-label="Your team number"></div>` : ""}
+    ${first ? `<div class="empty" style="padding-bottom:8px"><h1>Where do you compete?</h1><p>About 2 MB. Works offline after.</p></div>
+      <div class="where-row" style="padding-bottom:0"><input id="firstme" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Your team number (optional)" value="${me() || ""}" autocomplete="off" aria-label="Your team number"></div>` : ""}
     <div class="where-row">
       <select id="place" aria-label="Country or continent">${PLACES.map((p) => `<option value="${p}"${p === place ? " selected" : ""}>${p} (${count(p)})</option>`).join("")}</select>
-      <input type="search" id="rq" placeholder="or search every region" aria-label="Find a region">
+      <input type="search" id="rq" placeholder="Search regions" aria-label="Find a region">
     </div>
     <div id="regions"></div>`;
   const fill = () => {
@@ -581,12 +834,27 @@ function toast(text, undo) {
 // where each screen was scrolled to, so coming back to a list doesn't start at the top
 const scrolls = {};
 let shown = null;
+let lastTop = null; // the tab or sheet on screen, to know which way the next one slides in
+const TABS = ["rankings", "match", "scouting", "notes"];
+
+function slide(kind) {
+  page.classList.remove("from-left", "from-right", "rise");
+  if (!kind || calm.matches) return;
+  void page.offsetWidth;
+  page.classList.add(kind);
+}
 
 function show() {
   const key = location.hash || "#rankings";
+  // what was being typed in, to hand the cursor back after the page is redrawn
+  const was = document.activeElement;
+  const held = was && page.contains(was) && key === shown ? (was.id ? "#" + was.id : was.classList.contains("note") ? "li.open .note, .note" : "") : "";
+  const caret = held && "selectionStart" in was ? was.selectionStart : null;
   if (shown !== null && key !== shown) scrolls[shown] = window.scrollY;
   const route = (location.hash.slice(1) || "rankings").split("/");
+  if (route[0] === "alliance") route[0] = "scouting"; // what the tab used to be called
   const sheet = SHEETS.includes(route[0]);
+  if (TABS.includes(route[0])) document.getElementById("tabs").style.setProperty("--at", TABS.indexOf(route[0]));
   document.body.classList.toggle("sheet", sheet || !S);
   tabs.forEach((a) => (a.getAttribute("href") === "#" + route[0] ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   bar(route);
@@ -602,7 +870,7 @@ function show() {
   if (route[0] === "team") teamPage(Number(route[1]));
   else if (route[0] === "match") match();
   else if (route[0] === "notes") notesPage();
-  else if (route[0] === "alliance") alliancePage();
+  else if (route[0] === "scouting") scoutingPage();
   else if (route[0] === "event") eventPage();
   else rankings();
   if (failed) page.insertAdjacentHTML("afterbegin", `<p class="error">${esc(failed)}</p>`);
@@ -610,7 +878,17 @@ function show() {
     if (route[0] !== "event") window.scrollTo(0, route[0] === "team" ? 0 : scrolls[key] || 0);
     document.getElementById("toast").hidden = true;
   }
+  if (lastTop !== null && route[0] !== lastTop) {
+    const from = TABS.indexOf(lastTop), to = TABS.indexOf(route[0]);
+    slide(from < 0 || to < 0 ? "rise" : to > from ? "from-right" : "from-left");
+  }
+  lastTop = route[0];
   shown = key;
+  const back = held && page.querySelector(held);
+  if (back) {
+    back.focus({ preventScroll: true });
+    try { if (caret !== null) back.setSelectionRange(caret, caret); } catch { /* number boxes have no caret */ }
+  }
 }
 
 document.addEventListener("click", (e) => {
@@ -623,25 +901,58 @@ document.addEventListener("click", (e) => {
   }
   if (el.dataset.event) {
     settings.set("event", { ...settings.get("event", {}), [S.region]: el.dataset.event });
-    location.hash = "#alliance";
+    location.hash = "#scouting";
     return;
   }
   const team = Number(el.dataset.team);
-  switch (el.dataset.do) {
-    case "open":
-      opened = opened === team ? null : team;
-      refreshList();
-      if (opened !== null) document.getElementById("t" + team).scrollIntoView({ block: "nearest" });
-      break;
+  const act = el.dataset.do, which = el.dataset.k;
+  // these redraw the page, so put the focus back on the button that was pressed
+  if (["scout", "smine", "nfilter", "seat"].includes(act)) setTimeout(() => {
+    const again = page.querySelector(`[data-do="${act}"][data-k="${which}"]`);
+    if (again) again.focus({ preventScroll: true });
+  }, 0);
+  switch (act) {
+    case "open": toggleRow(el.closest("li"), el.dataset.in, team); break;
     case "showme": {
       query = "";
-      opened = me();
+      opened = { in: "rankings", team: me() };
       show();
       const row = document.getElementById("t" + me());
       if (row) row.scrollIntoView({ block: "start" });
       else toast(`${me()} hasn't played in ${REGIONS[S.region]} this season.`);
       break;
     }
+    case "scout": settings.set("scout", el.dataset.k); scoutingPage(); slide("rise"); break;
+    case "smine": scoutMine = el.dataset.k === "1"; scoutingPage(); break;
+    case "loadmatch":
+      settings.set("match", { red: el.dataset.red.split(","), blue: el.dataset.blue.split(",") });
+      location.hash = "#match";
+      break;
+    case "nfilter": noteFilter = el.dataset.k; notesPage(); break;
+    case "addnote": {
+      noteQuery = "";
+      noteFilter = "all";
+      opened = { in: "notes", team };
+      notesPage();
+      const row = document.getElementById("n" + team);
+      row.scrollIntoView({ block: "nearest" });
+      row.querySelector(".note").focus();
+      break;
+    }
+    case "delnote":
+      lastNote = [team, notes.get(team)];
+      notes.set(team, "", "");
+      if (isOpen("notes", team)) opened = null;
+      show();
+      toast(`Note on ${team} deleted.`, "unnote");
+      break;
+    case "unnote":
+      if (lastNote) notes.set(lastNote[0], lastNote[1].note, lastNote[1].flag);
+      lastNote = null;
+      show();
+      document.getElementById("toast").hidden = true;
+      break;
+    case "copynotes": copyNotes(); break;
     case "unme": settings.set("me", null); show(); document.getElementById("mynum").focus(); break;
     case "back": history.length > 1 ? history.back() : (location.hash = "#rankings"); break;
     case "region": location.hash = "#region"; break;
@@ -649,7 +960,7 @@ document.addEventListener("click", (e) => {
     case "mine":
       settings.set("me", team === me() ? null : team);
       show();
-      toast(team === me() ? `${team} is marked as your team.` : `${team} is no longer your team.`);
+      toast(team === me() ? `${team} is your team.` : `${team} removed.`);
       break;
     case "tomatch": {
       const m = matchTeams();
@@ -668,7 +979,7 @@ document.addEventListener("click", (e) => {
     }
     case "events": location.hash = "#event"; break;
     case "pick": record(team); break;
-    case "seat": A.seat = Number(el.dataset.k); alliancePage(); break;
+    case "seat": A.seat = Number(el.dataset.k); scoutingPage(); break;
     case "undo": undoPick(); break;
     case "restart": restart(); break;
     case "clear": settings.set("match", { red: ["", ""], blue: ["", ""] }); match(); break;

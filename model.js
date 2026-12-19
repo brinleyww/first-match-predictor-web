@@ -374,10 +374,10 @@ const SPAN = ["90% or more", "75 to 90%", "60 to 75%", "under 60%"];
 export function call(model, p, where) {
   const k = band(p);
   const [n, won] = model.calls[k];
-  const sure = k === BANDS.length - 1 ? "this close" : "it was this sure about";
+  const sure = k === BANDS.length - 1 ? "in games this close" : "this strong";
   if (n >= 30) {
     const only = won / n < 0.6 ? "only " : "";
-    return [BANDS[k][1], `In ${where} this season the favorite won ${only}${won} of the ${n} matches ${sure} (${SPAN[k]}).`];
+    return [BANDS[k][1], `Favorites ${sure} won ${only}${won} of ${n} in ${where} this season.`];
   }
-  return [BANDS[k][1], `On the regions it was tested on, the favorite wins about ${Math.round(USUAL[k] * 100)}% of the matches ${sure} (${SPAN[k]}).`];
+  return [BANDS[k][1], `Favorites ${sure} usually win about ${Math.round(USUAL[k] * 100)}%.`];
 }
