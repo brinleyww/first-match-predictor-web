@@ -41,9 +41,15 @@ async function load(region, refresh = false) {
                   [`${region}_teams`, () => fetchTeams(region), refresh]];
     const got = await Promise.all(want.map(async ([key, get, again]) => {
       let v = again ? null : await downloads.get(key);
-      if (!v) {
-        v = { when: Date.now(), data: await get() };
-        await downloads.set(key, v);
+      // a download from before awards were kept: get it again, or carry on with it when offline
+      const old = v && !key.endsWith("_teams") && v.data.length && !("awards" in v.data[0]) ? v : null;
+      if (!v || old) {
+        try {
+          v = { when: Date.now(), data: await get() };
+          await downloads.set(key, v);
+        } catch (e) {
+          if (!old) throw e;
+        }
       }
       return v;
     }));
@@ -52,7 +58,14 @@ async function load(region, refresh = false) {
     const built = build([{ matches: played(year - 1, last.data), rookies: rookies(year - 1) },
                          { matches: played(year, now.data), rookies: rookies(year) }]);
     const ranked = [...built.played.keys()].sort((a, b) => built.model.strength(b) - built.model.strength(a));
-    S = { region, season: year, when: now.when, events: new Map(now.data.map((e) => [e.code, e])),
+    const awards = new Map();
+    for (const [y, src] of [[year, now], [year - 1, last]]) {
+      for (const e of [...src.data].sort((x, z) => (x.start < z.start ? 1 : -1))) for (const w of e.awards || []) {
+        if (!awards.has(w.teamNumber)) awards.set(w.teamNumber, []);
+        awards.get(w.teamNumber).push({ ...w, event: e.name, season: y });
+      }
+    }
+    S = { region, season: year, when: now.when, awards, events: new Map(now.data.map((e) => [e.code, e])),
           teams: new Map(teams.data.map((t) => [t.number, t])), ranked, ...built };
     settings.set("region", region);
   } catch (e) {
@@ -386,6 +399,22 @@ function noteBlock(t, rows = 3) {
 }
 
 // everything about a team under its name: numbers, buttons, notes and its last matches
+const AWARDS = { Winner: "Winning alliance", Finalist: "Finalist alliance", TopRanked: "Top ranked", JudgesChoice: "Judges' Choice", DivisionWinner: "Division winner",
+  DivisionFinalist: "Division finalist", ConferenceFinalist: "Conference finalist", DeansListWinner: "Dean's List winner", DeansListFinalist: "Dean's List finalist", DeansListSemiFinalist: "Dean's List semifinalist" };
+function awardName(w) {
+  if (w.type === "Winner" || w.type === "Finalist") return `${AWARDS[w.type]}, ${w.placement === 1 ? "captain" : w.placement === 2 ? "first pick" : "second pick"}`;
+  if (AWARDS[w.type]) return AWARDS[w.type] + (w.personName ? `, ${esc(w.personName)}` : "");
+  return `${w.type}${w.placement > 1 ? `, ${w.placement}${ordinal(w.placement)} place` : ""}`;
+}
+// what a team has won this season and last, newest first
+function awardBlock(t, limit) {
+  const all = S.awards.get(t) || [];
+  if (!all.length) return "";
+  const shown = all.slice(0, limit);
+  return `<div class="block"><h2>Awards${all.length > shown.length ? ` <small>${shown.length} of ${all.length}</small>` : ""}</h2><ul class="awards">${shown.map((w) =>
+    `<li><b>${awardName(w)}</b><span>${esc(w.event)}${w.season === S.season ? "" : `, ${w.season} season`}</span></li>`).join("")}</ul></div>`;
+}
+
 function teamBody(t, limit) {
   const info = S.teams.get(t) || {};
   const n = S.played.get(t) || 0;
@@ -418,6 +447,7 @@ function teamBody(t, limit) {
       <button class="plain" data-do="tomatch" data-team="${t}">Put in a match</button>
     </div>`}
     ${noteBlock(t, limit < 15 ? 2 : 3)}
+    ${awardBlock(t, limit < 15 ? 4 : 50)}
     ${rows ? `<div class="block"><h2>${n > limit ? `Last ${limit} of ${n} matches` : "Matches"}</h2><table class="played">${rows}</table></div>` : ""}
     ${limit < 15 ? `<div class="links"><button data-do="tomatch" data-team="${t}">Put in a match</button><a href="#team/${t}">Open full page</a></div>` : ""}`;
 }
@@ -598,6 +628,10 @@ function openEvent(code) {
       : `Seeds predicted: ${ahead.played} quals played, ${ahead.left} to go.`;
   } else {
     const done = read(event.matches || []).done;
+    A.points = new Map(pool.map((t) => {
+      const ms = [...((base && base.get(t)) || []), ...(done.get(t) || [])];
+      return [t, { now: ms.reduce((x, m) => x + m[0], 0), played: ms.length, final: true }];
+    }));
     order = finalOrder(pool, done, base, (t) => S.model.strength(t));
     source = !done.size ? "Seeds guessed from ratings."
       : base ? "Seeds from league results."
@@ -609,6 +643,8 @@ function openEvent(code) {
     board.pick(team, k);
     A.log.push([team, k]);
   }
+  if (ahead) A.points = ahead.points;
+  A.league = !!base;
   Object.assign(A, { board, ahead, source });
 }
 
@@ -654,6 +690,18 @@ function restart() {
 const marked = (t) => (t === me() ? `<mark>${t}</mark>` : t);
 const span = (lo, hi) => (Math.round(hi * 100) - Math.round(lo * 100) >= 4 ? ` <span class="quiet">(${Math.round(lo * 100)}&ndash;${Math.round(hi * 100)})</span>` : "");
 
+// ranking points: what a team has, and what it should finish quals with
+function rpLine(t) {
+  const p = A.points && A.points.get(t);
+  if (!p) return "";
+  const each = (total, n) => (n ? `, ${(total / n).toFixed(1)} a match` : "");
+  const tail = A.league ? " League meets count." : "";
+  if (p.final) return p.played ? `Ranking points: ${p.now} in ${p.played} matches${each(p.now, p.played)}.${tail}` : "";
+  const lo = Math.round(p.low), hi = Math.round(p.high);
+  const end = `about ${Math.round(p.total)} by the end of quals${lo === hi ? "" : ` (${lo} to ${hi})`}${each(p.total, p.matches)}`;
+  return (p.played ? `Ranking points: ${p.now} after ${p.played} matches, ${end}.` : `Ranking points: ${end}.`) + tail;
+}
+
 function yours() {
   const t = me(), b = A.board;
   if (!t) return `<p class="legend">Set your team in Rankings to see your best picks.</p>`;
@@ -669,6 +717,7 @@ function yours() {
   } else {
     lines.push(`${t} is seed ${b.order.indexOf(t) + 1}.`);
   }
+  if (rpLine(t)) lines.push(rpLine(t));
   const [w, lo, hi] = A.odds.team.get(t);
   lines.push(`Wins the event ${pct(w)}${span(lo, hi)}.`);
   const picked = A.odds.picked.get(t);
@@ -782,6 +831,7 @@ function hereBlock(t) {
   const seed = A.board && A.board.order.includes(t) ? `seed ${A.board.order.indexOf(t) + 1}${A.ahead ? " (predicted)" : ""}` : "";
   const rec = tally(f);
   if (rec || seed) lines.push([rec && `${rec} here`, seed].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) + ".");
+  if (rpLine(t)) lines.push(rpLine(t));
   if (f.next) lines.push(`Next: ${f.next.label}${f.next.with.length ? ` with ${f.next.with.join(" and ")}` : ""} vs ${f.next.against.join(" and ")}.`);
   const list = (x) => x.map((q) => q.replace("*", "")).join(", ");
   if (f.with.length) lines.push(`With you in ${list(f.with)}.`);
@@ -1001,6 +1051,7 @@ function scoutMatches() {
       lines.push(`Expect about ${wins.toFixed(1)} more ${wins.toFixed(1) === "1.0" ? "win" : "wins"}.`);
       lines.push(`Next: ${next.label} with ${next[side].find((x) => x !== t)} vs ${next[other].join(" and ")}, ${pct(side === "red" ? next.p : 1 - next.p)} to win.`);
     }
+    if (rpLine(t)) lines.push(rpLine(t));
     about = `<div class="block yours">${lines.map((x) => `<p>${x}</p>`).join("")}</div>`;
   }
   const playoff = all.filter((r) => !r.quals);

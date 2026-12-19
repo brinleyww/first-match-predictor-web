@@ -6,6 +6,7 @@ const SEASON = `query($season: Int!, $region: RegionOption) {
   eventsSearch(season: $season, region: $region) {
     code name type start end hasMatches
     teams { teamNumber }
+    awards { teamNumber type placement personName divisionName }
     matches {
       id hasBeenPlayed tournamentLevel series actualStartTime scheduledStartTime
       teams { alliance station teamNumber surrogate allianceRole }
@@ -27,6 +28,7 @@ const EVENT = `query($season: Int!, $code: String!) {
   eventByCode(season: $season, code: $code) {
     code name type start regionCode
     teams { teamNumber }
+    awards { teamNumber type placement personName divisionName }
     matches {
       id hasBeenPlayed tournamentLevel series actualStartTime scheduledStartTime
       teams { alliance station teamNumber surrogate allianceRole }

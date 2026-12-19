@@ -639,3 +639,12 @@ button.bcard:active { background: var(--field); }
 .bside .seed { font-style: normal; font-size: 12px; font-weight: 600; color: var(--quiet); min-width: 8px; text-align: center; }
 .bside .seed:empty { display: none; }
 .bside:has(.seed:empty) { grid-template-columns: 3px minmax(0, 1fr) auto auto; }
+
+/* ---- awards a team has won ---- */
+
+.awards { list-style: none; margin: 0; padding: 0; }
+.awards li { display: grid; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+.awards li:last-child { border-bottom: 0; }
+.awards b { font-weight: 600; }
+.awards span { font-size: 13px; color: var(--quiet); }
+.block h2 small { margin-left: 6px; font-size: 13px; font-weight: 400; color: var(--quiet); }
