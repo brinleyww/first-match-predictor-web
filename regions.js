@@ -22,7 +22,6 @@ export const REGIONS = {
   "USDE": "Delaware",
   "EC": "Ecuador",
   "SV": "El Salvador",
-  "EE": "Estonia",
   "USFL": "Florida",
   "USFCT": "Four Corners Tribal",
   "FR": "France",
@@ -103,7 +102,6 @@ export const REGIONS = {
   "AE": "United Arab Emirates",
   "GB": "United Kingdom",
   "USUT": "Utah",
-  "UZ": "Uzbekistan",
   "USVT": "Vermont",
   "VN": "Vietnam",
   "USWA": "Washington",
@@ -111,3 +109,20 @@ export const REGIONS = {
   "USWI": "Wisconsin",
   "USWY": "Wyoming"
 };
+
+// The picker's dropdown: a country when it has several regions, otherwise the continent.
+const ELSEWHERE = {
+  "Europe": ["CY", "FR", "DE", "GR", "HU", "IT", "LT", "MD", "NL", "PL", "PT", "RO", "UA", "GB"],
+  "Asia": ["CN", "HKG", "IN", "ID", "IL", "JP", "KZ", "MY", "QA", "KR", "TW", "TH", "TR", "AE", "VN"],
+  "Africa": ["LY", "MA", "NG", "ZA"],
+  "Latin America and the Caribbean": ["AR", "BR", "EC", "SV", "HT", "JM", "MX", "PY", "TT"],
+  "Oceania": ["AU", "NZ"],
+};
+
+export function placeOf(code) {
+  if (code === "ONADOD" || (code.startsWith("US") && code.length > 2)) return "United States";
+  if (code.startsWith("CA") && code.length > 2) return "Canada";
+  return Object.keys(ELSEWHERE).find((k) => ELSEWHERE[k].includes(code)) || "Asia";
+}
+
+export const PLACES = ["United States", "Canada", ...Object.keys(ELSEWHERE)];

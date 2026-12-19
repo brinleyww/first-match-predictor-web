@@ -1,7 +1,7 @@
 import { fetchSeason, fetchTeams, played } from "./data.js";
 import { Board, allianceCount, captainPlan, eventOdds, finalOrder, forecast, leagueMatches, links, read } from "./draft.js";
 import { build, call, plusMinus, scoreRange, winRange } from "./model.js";
-import { REGIONS } from "./regions.js";
+import { PLACES, REGIONS, placeOf } from "./regions.js";
 import { downloads, notes, settings } from "./store.js";
 
 const top = document.getElementById("top");
@@ -486,17 +486,28 @@ function eventPage() {
 // ---- region picker ----
 
 function regionPage(first) {
+  let place = placeOf((S && S.region) || settings.get("region") || "USWA");
+  const count = (p) => Object.keys(REGIONS).filter((c) => placeOf(c) === p).length;
   page.innerHTML = `
     ${first ? `<div class="empty" style="padding-bottom:8px"><h1>Where do you compete?</h1><p>It downloads this season and last season for that region, about 2 MB, and works offline after that.</p></div>` : ""}
-    <div class="search" style="position:static"><input type="search" id="rq" placeholder="Region" aria-label="Find a region"></div>
+    <div class="where-row">
+      <select id="place" aria-label="Country or continent">${PLACES.map((p) => `<option value="${p}"${p === place ? " selected" : ""}>${p} (${count(p)})</option>`).join("")}</select>
+      <input type="search" id="rq" placeholder="or search every region" aria-label="Find a region">
+    </div>
     <div id="regions"></div>`;
-  const fill = (q) => {
-    const rows = Object.entries(REGIONS).filter(([c, n]) => !q || n.toLowerCase().includes(q) || c.toLowerCase().includes(q));
-    document.getElementById("regions").innerHTML = rows.map(([c, n]) => `<button class="pick" data-region="${c}">${esc(n)}<small>${c}</small></button>`).join("") ||
-      `<p class="legend">No region by that name.</p>`;
+  const fill = () => {
+    const q = document.getElementById("rq").value.trim().toLowerCase();
+    const rows = Object.entries(REGIONS).filter(([c, n]) => (q ? n.toLowerCase().includes(q) || c.toLowerCase().includes(q) : placeOf(c) === place));
+    document.getElementById("regions").innerHTML = rows.map(([c, n]) => `<button class="pick" data-region="${c}"${S && c === S.region ? ' aria-current="true"' : ""}>
+      ${esc(n)}<small>${q ? esc(placeOf(c)) : c}</small></button>`).join("") || `<p class="legend">No region by that name.</p>`;
   };
-  fill("");
-  document.getElementById("rq").addEventListener("input", (e) => fill(e.target.value.trim().toLowerCase()));
+  fill();
+  document.getElementById("place").addEventListener("change", (e) => {
+    place = e.target.value;
+    document.getElementById("rq").value = "";
+    fill();
+  });
+  document.getElementById("rq").addEventListener("input", fill);
 }
 
 // ---- routing ----

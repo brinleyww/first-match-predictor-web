@@ -363,3 +363,11 @@ body.sheet #toast { bottom: 8px; }
 .busy::after { content: ""; display: inline-block; width: 14px; height: 14px; margin-left: 10px; vertical-align: -2px; border: 2px solid var(--rule); border-top-color: var(--ink); border-radius: 50%; animation: turn 0.8s linear infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .busy::after { animation: none; } }
+
+/* ---- where do you compete ---- */
+
+.where-row { display: grid; gap: 8px; padding: 10px 16px; }
+.where-row select, .where-row input { width: 100%; min-height: 48px; border: 1px solid var(--rule); border-radius: 6px; background: var(--field); padding: 0 12px; }
+.where-row select { border-color: var(--ink); background-color: var(--paper); font-weight: 650; font-size: 17px; cursor: pointer; }
+.where-row select:focus, .where-row input:focus { border-color: var(--ink); outline: none; }
+.pick[aria-current] { background: var(--field); font-weight: 650; }
