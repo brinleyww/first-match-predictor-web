@@ -875,12 +875,26 @@ function bracketView(po) {
     return `<span class="hearts" role="img" aria-label="${k} ${k === 1 ? "life" : "lives"} left${gone ? ", lost one here" : ""}">${heart("on").repeat(k)}${heart("gone").repeat(gone)}${heart("off").repeat(Math.max(0, 2 - k - gone))}</span>`;
   };
   // one alliance in a card: its teams one above the other, or where it comes from
+  // which alliance number a pair of teams is, from the seeded slots they started in
+  let seeds = null;
+  const seedOf = (teams) => {
+    if (!seeds) {
+      seeds = new Map();
+      slots.forEach(([, a, b], k) => {
+        const g = game(k + 1);
+        if (g && typeof a === "number") seeds.set(key(g.red), a);
+        if (g && typeof b === "number") seeds.set(key(g.blue), b);
+      });
+    }
+    return seeds.get(key(teams)) || "";
+  };
   const side = (c, teams, from, right, won, r, beaten) => {
     const known = teams || res[from];
+    const seed = known ? seedOf(known) : "";
     const who = known ? nums(known)
       : `<span class="from">${typeof from === "number" ? `Seed ${from}` : title(from)}</span>`;
     const left = lives(known, from, r) - (beaten ? 1 : 0);
-    return `<span class="bside ${c}${won ? " won" : ""}${beaten && left <= 0 ? " out" : ""}"><i></i><span class="vh">${c}</span><span class="bteams num">${who}</span>${hearts(left, beaten ? 1 : 0)}<b class="num">${right}</b></span>`;
+    return `<span class="bside ${c}${won ? " won" : ""}${beaten && left <= 0 ? " out" : ""}"><i></i><span class="vh">${c}</span><em class="seed num"${seed ? ` title="Alliance ${seed}"` : ""}>${seed ? `<span class="vh">alliance </span>${seed}` : ""}</em><span class="bteams num">${who}</span>${hearts(left, beaten ? 1 : 0)}<b class="num">${right}</b></span>`;
   };
   const card = (name, r, a, b) => {
     let right = ["", ""], won = null;

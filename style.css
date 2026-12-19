@@ -632,3 +632,10 @@ button.bcard:active { background: var(--field); }
 .lives .dead .tn .n, .lives .dead .tn mark { text-decoration: line-through; text-decoration-thickness: 1.5px; }
 .al .who small.names { color: var(--ink); opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .al .who { min-width: 0; }
+
+/* ---- alliance numbers on the bracket cards ---- */
+
+.bside { grid-template-columns: 3px auto minmax(0, 1fr) auto auto; column-gap: 4px; }
+.bside .seed { font-style: normal; font-size: 12px; font-weight: 600; color: var(--quiet); min-width: 8px; text-align: center; }
+.bside .seed:empty { display: none; }
+.bside:has(.seed:empty) { grid-template-columns: 3px minmax(0, 1fr) auto auto; }
