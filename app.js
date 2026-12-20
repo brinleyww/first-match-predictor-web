@@ -28,7 +28,7 @@ const PROGRAMS = {
   ftc: { name: "FTC", per: 2, picks: 1, style: PICK_STYLE, model: undefined, usual: undefined,
          rules: { plays: 2, fixed: 0, reset: true, qual: [7, 9], draft: 21, places: [40, 20, 10, 5] },
          points: "Advancement points", short: "AP",
-         claim: "Predicts 86% of matches with Likely+ confidence correctly",
+         claim: "Predicts 87% of matches with Likely+ confidence correctly",
          what: "These decide who moves on to the next level.",
          whatif: [[0, "No award"], [60, "Inspire, 1st"], [30, "Inspire, 2nd"], [15, "Inspire, 3rd"], [12, "Another award, 1st"], [6, "Another award, 2nd"], [3, "Another award, 3rd"]] },
   frc: { name: "FRC", per: 3, picks: 2, style: null, model: { a: 1, b: 0.1, ia: 8, ib: 0.2, rookie: 1, known: 1, e: 0, c: 1, grow: 0.5 }, usual: [0.95, 0.84, 0.71, 0.57],

@@ -2,7 +2,7 @@
 // scores together, plus one on the points each robot scores by itself), so the phone and
 // the desktop app give the same numbers. check.mjs compares them.
 
-export const SETTINGS = { a: 2, b: 0.1, ia: 8, ib: 0.2, rookie: 0.5, known: 0.5, e: 0.5, c: 1, grow: 0 };
+export const SETTINGS = { a: 2, b: 0.1, ia: 8, ib: 0.2, rookie: 0.5, known: 0.5, e: 0.5, c: 0.75, grow: 0 };
 const BIAS_KEEP = 0.5 ** (1 / 50);
 // how sure a call is, by the favorite's chance
 export const BANDS = [[0.9, "Safe call"], [0.75, "Likely"], [0.6, "Lean"], [0, "Toss-up"]];
@@ -405,7 +405,7 @@ export function winRange(model, red, blue) {
 
 // how often the favorite won in each of BANDS on the test regions, for when a region
 // hasn't had enough calls like it yet
-const USUAL = [0.93, 0.82, 0.67, 0.57];
+const USUAL = [0.94, 0.82, 0.67, 0.57];
 const SPAN = ["90% or more", "75 to 90%", "60 to 75%", "under 60%"];
 
 // how far to trust a call: ["Safe call", a sentence with how calls like it have gone]
