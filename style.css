@@ -232,6 +232,7 @@ body.sheet #tabs { display: none; }
 .verdict .who.blue { color: var(--blue); }
 .verdict .trust { margin: 10px 0 0; }
 .verdict .trust b { font-weight: 700; }
+.verdict .trust.guess { padding: 10px 12px; border-left: 3px solid var(--quiet); background: var(--field); color: var(--ink); font-size: 15px; }
 .verdict p { margin: 8px 0 0; color: var(--quiet); font-size: 14px; }
 
 .actions { padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px; }

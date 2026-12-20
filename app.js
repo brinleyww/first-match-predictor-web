@@ -28,10 +28,10 @@ const PROGRAMS = {
   ftc: { name: "FTC", per: 2, picks: 1, style: PICK_STYLE, model: undefined, usual: undefined,
          rules: { plays: 2, fixed: 0, reset: true, qual: [7, 9], draft: 21, places: [40, 20, 10, 5] },
          points: "Advancement points", short: "AP",
-         claim: "Predicts 87% of matches with Likely+ confidence correctly",
+         claim: "Predicts 88% of matches with Likely+ confidence correctly",
          what: "These decide who moves on to the next level.",
          whatif: [[0, "No award"], [60, "Inspire, 1st"], [30, "Inspire, 2nd"], [15, "Inspire, 3rd"], [12, "Another award, 1st"], [6, "Another award, 2nd"], [3, "Another award, 3rd"]] },
-  frc: { name: "FRC", per: 3, picks: 2, style: null, model: { a: 1, b: 0.1, ia: 8, ib: 0.2, rookie: 1, known: 1, e: 0, c: 1, grow: 0.5 }, usual: [0.95, 0.84, 0.71, 0.57],
+  frc: { name: "FRC", per: 3, picks: 2, style: null, model: { a: 1, b: 0.1, ia: 8, ib: 0.2, rookie: 1, known: 1, e: 0, c: 1, grow: 0.5 }, usual: [0.95, 0.85, 0.72, 0.57],
          rules: { plays: 3, fixed: 8, reset: false, qual: [10, 12], draft: 17, places: [30, 20, 13, 7] },
          points: "District points", short: "DP",
          claim: "Predicts 91% of matches with Likely+ confidence correctly",
@@ -362,10 +362,15 @@ function predict() {
   const [trust, said] = call(S.model, p, REGIONS[S.region] || S.region, P().usual);
   const how = S.stale ? said.replace("this season", "last season") : said;
   const range = Math.round(hi * 100) - Math.round(lo * 100) >= 4 ? ` <span class="quiet">(${Math.round(lo * 100)}&ndash;${Math.round(hi * 100)})</span>` : "";
-  const rough = all.filter((t) => (S.played.get(t) || 0) < 5).map((t) => {
-    const n = S.played.get(t) || 0;
-    return n ? `${t} has only played ${n} ${n === 1 ? "match" : "matches"}, so its rating is still rough.` : `${t} hasn't played this season, its rating is a guess.`;
+  const none = all.filter((t) => !S.played.get(t));
+  const rough = all.filter((t) => S.played.get(t) && S.played.get(t) < 5).map((t) => {
+    const n = S.played.get(t);
+    return `${t} has only played ${n} ${n === 1 ? "match" : "matches"}, so its rating is still rough.`;
   });
+  const list = none.length > 1 ? `${none.slice(0, -1).join(", ")} and ${none[none.length - 1]} haven't` : `${none[0]} hasn't`;
+  const verdict = none.length
+    ? `<p class="trust guess"><b>Rough guess.</b> ${list} played this season, so this goes by last season or an average team. Calls like this aren't in the accuracy figures.</p>`
+    : `<p class="trust" style="color:inherit;font-size:16px"><b>${trust}.</b> ${esc(how)}</p>`;
   out.innerHTML = `
     <div class="board">
       <div class="r"><div class="score num">${Math.round(r)}</div><div class="range">usually ${Math.round(rLo)}&ndash;${Math.round(rHi)}</div></div>
@@ -374,7 +379,7 @@ function predict() {
     <div class="chance" role="img" aria-label="Red ${pct(p)}, blue ${pct(1 - p)}"><i style="width:${(p * 100).toFixed(1)}%"></i></div>
     <div class="verdict">
       <div class="who ${redFav ? "red" : "blue"}">${redFav ? "Red" : "Blue"} wins ${pct(chance)}${range} of the time</div>
-      <p class="trust" style="color:inherit;font-size:16px"><b>${trust}.</b> ${esc(how)}</p>
+      ${verdict}
       ${rough.map((x) => `<p>${esc(x)}</p>`).join("")}
       <p>Penalties not counted.</p>
     </div>

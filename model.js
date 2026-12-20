@@ -262,6 +262,9 @@ export class Split {
 
   update(m, margin) {
     const seen = this.doubt(m.red, m.blue);
+    // a team that hasn't played yet this season only has a starting guess, so the call
+    // isn't counted with the rest
+    const fresh = [...m.red, ...m.blue].some((t) => !this.seen(t));
     if (m.event != null) this.shared.visit([...m.red, ...m.blue], m.event);
     let misses = 0;
     for (const side of ["red", "blue"]) {
@@ -275,7 +278,7 @@ export class Split {
     this.scoreSum += m.redNp + m.blueNp;
     this.robots += m.red.length + m.blue.length;
     const real = m.redTotal - m.blueTotal;
-    if (real && margin && this.resN >= 20) {
+    if (real && margin && this.resN >= 20 && !fresh) {
       const c = this.calls[band(this.matchProb(margin, m.red, m.blue, seen))];
       c[0] += 1;
       c[1] += (real > 0) === (margin > 0) ? 1 : 0;
@@ -405,7 +408,7 @@ export function winRange(model, red, blue) {
 
 // how often the favorite won in each of BANDS on the test regions, for when a region
 // hasn't had enough calls like it yet
-const USUAL = [0.94, 0.82, 0.67, 0.57];
+const USUAL = [0.94, 0.83, 0.68, 0.58];
 const SPAN = ["90% or more", "75 to 90%", "60 to 75%", "under 60%"];
 
 // how far to trust a call: ["Safe call", a sentence with how calls like it have gone]
