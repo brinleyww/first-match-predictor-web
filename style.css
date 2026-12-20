@@ -114,7 +114,8 @@ button { cursor: pointer; -webkit-user-select: none; user-select: none; }
 }
 
 #tabs a {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   text-align: center;
   padding: 14px 2px 12px;
   color: var(--quiet);
