@@ -268,6 +268,7 @@ body.sheet #tabs { display: none; }
 .pick:active { background: var(--field); }
 
 .busy { padding: 32px 16px; color: var(--quiet); }
+.old { margin: 12px 16px 4px; padding: 10px 12px; border-left: 3px solid var(--quiet); background: var(--field); font-size: 13px; line-height: 1.4; color: var(--quiet); }
 .error { padding: 12px 16px; border-left: 4px solid var(--ink); margin: 16px; background: var(--field); }
 
 .played a { color: inherit; text-decoration-color: var(--quiet); text-underline-offset: 2px; }

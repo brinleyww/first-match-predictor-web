@@ -97,8 +97,11 @@ async function load(region, refresh = false) {
     }));
     const [last, now, teams] = got;
     const rookies = (y) => new Set(teams.data.filter((t) => t.rookieYear === y).map((t) => t.number));
-    const built = build([{ matches: played(year - 1, last.data), rookies: rookies(year - 1) },
-                         { matches: played(year, now.data), rookies: rookies(year) }], [], P().model);
+    const before = { matches: played(year - 1, last.data), rookies: rookies(year - 1) };
+    const cur = { matches: played(year, now.data), rookies: rookies(year) };
+    // nothing played here yet this season: go by last season's ratings, and say so
+    const stale = !cur.matches.length && before.matches.length > 0;
+    const built = build(stale ? [before] : [before, cur], [], P().model);
     const ranked = [...built.played.keys()].sort((a, b) => built.model.strength(b) - built.model.strength(a));
     const awards = new Map();
     for (const [y, src] of [[year, now], [year - 1, last]]) {
@@ -107,7 +110,7 @@ async function load(region, refresh = false) {
         awards.get(w.teamNumber).push({ ...w, event: e.name, code: e.code, season: y });
       }
     }
-    S = { region, season: year, when: now.when, awards, events: new Map(now.data.map((e) => [e.code, e])),
+    S = { region, season: year, stale, when: now.when, awards, events: new Map(now.data.map((e) => [e.code, e])),
           teams: new Map(teams.data.map((t) => [t.number, t])), ranked, ...built };
     settings.set("region", region);
   } catch (e) {
@@ -133,7 +136,7 @@ function bar(route) {
     top.innerHTML = `<button class="back" data-do="back"><span aria-hidden="true">&lsaquo;</span> Back</button>`;
     return;
   }
-  const where = S ? `<b>${esc(REGIONS[S.region] || S.region)}</b><small>${P().name} ${S.season}, ${ago(S.when)}</small>` : "FIRST Match Predictor";
+  const where = S ? `<b>${esc(REGIONS[S.region] || S.region)}</b><small>${P().name} ${S.stale ? `${S.season - 1} ratings` : S.season}, ${ago(S.when)}</small>` : "FIRST Match Predictor";
   top.innerHTML = `<button class="where" data-do="region">${where}</button>` +
     (S ? `<button class="plain" data-do="update"${busy ? " disabled" : ""}>${busy ? "Updating..." : "Update data"}</button>` : "");
 }
@@ -356,7 +359,8 @@ function predict() {
   const [p, pLo, pHi] = winRange(S.model, red, blue);
   const redFav = p >= 0.5;
   const [chance, lo, hi] = redFav ? [p, pLo, pHi] : [1 - p, 1 - pHi, 1 - pLo];
-  const [trust, how] = call(S.model, p, REGIONS[S.region] || S.region, P().usual);
+  const [trust, said] = call(S.model, p, REGIONS[S.region] || S.region, P().usual);
+  const how = S.stale ? said.replace("this season", "last season") : said;
   const range = Math.round(hi * 100) - Math.round(lo * 100) >= 4 ? ` <span class="quiet">(${Math.round(lo * 100)}&ndash;${Math.round(hi * 100)})</span>` : "";
   const rough = all.filter((t) => (S.played.get(t) || 0) < 5).map((t) => {
     const n = S.played.get(t) || 0;
@@ -1457,6 +1461,7 @@ function show() {
   else if (route[0] === "scouting") scoutingPage();
   else if (route[0] === "event") eventPage();
   else rankings();
+  if (S.stale && route[0] !== "notes" && route[0] !== "event") page.insertAdjacentHTML("afterbegin", `<p class="old">No matches in ${esc(REGIONS[S.region] || S.region)} yet this season. Everything here goes by last season's matches, so take it as a rough guide. It's a new game with new robots.</p>`);
   if (failed) page.insertAdjacentHTML("afterbegin", `<p class="error">${esc(failed)}</p>`);
   if (key !== shown) {
     if (route[0] !== "event") window.scrollTo(0, route[0] === "team" ? 0 : scrolls[key] || 0);
