@@ -2,7 +2,7 @@
 // scores together, plus one on the points each robot scores by itself), so the phone and
 // the desktop app give the same numbers. check.mjs compares them.
 
-export const SETTINGS = { a: 2, b: 0.1, ia: 8, ib: 0.2, rookie: 0.5, known: 0.5, e: 0.5, c: 1 };
+export const SETTINGS = { a: 2, b: 0.1, ia: 8, ib: 0.2, rookie: 0.5, known: 0.5, e: 0.5, c: 1, grow: 0 };
 const BIAS_KEEP = 0.5 ** (1 / 50);
 // how sure a call is, by the favorite's chance
 export const BANDS = [[0.9, "Safe call"], [0.75, "Likely"], [0.6, "Lean"], [0, "Toss-up"]];
@@ -163,6 +163,11 @@ export class Split {
     this.robots = 0;
     this.resSq = 0;
     this.resN = 0;
+    // how far off a margin is depends on the match: more when its teams' ratings are still
+    // rough, and (grow > 0) more in high scoring matches. A line through (rating doubt,
+    // squared miss) on the matches so far says how much more.
+    this.grow = s.grow || 0;
+    this.law = [0, 0, 0, 0, 0, 0]; // n, sum x, sum y, sum xx, sum xy, sum of predicted totals
     this.fit = [0, 0, 0, 0, 0];
     this.bias = 0;
     this.calls = BANDS.map(() => [0, 0]);
@@ -226,7 +231,37 @@ export class Split {
     return 0.5 * (1 + erf(margin / (this.sigma() * Math.SQRT2)));
   }
 
+  // [how unsure the ratings are about this margin, as a variance, the predicted total]
+  doubt(red, blue) {
+    const teams = [...red, ...blue], cov = this.covariance(teams);
+    let x = 0;
+    for (let i = 0; i < teams.length; i++) for (let j = 0; j < teams.length; j++) x += (i < red.length ? 1 : -1) * cov[i][j] * (j < red.length ? 1 : -1);
+    return [x, Math.max(this.expectedScore(red) + this.expectedScore(blue), 1)];
+  }
+
+  size(total) {
+    const n = this.law[0];
+    return this.grow && n ? (total / (this.law[5] / n)) ** this.grow : 1;
+  }
+
+  // how far off the margin of a match like this usually is
+  matchSpread(x, total) {
+    const [n, sx, sy, sxx, sxy] = this.law;
+    const mx = sx / n, my = sy / n;
+    const varX = sxx / n - mx * mx;
+    const k = varX > 1e-9 ? Math.max((sxy / n - mx * my) / varX, 0) : 0;
+    return Math.sqrt(Math.max(my + k * (x - mx), 0.2 * my) * this.size(total));
+  }
+
+  // chance red wins a match between these teams. seen: doubt() from before the ratings moved on
+  matchProb(margin, red, blue, seen = null) {
+    if (this.resN < 20) return 0.5;
+    const sigma = this.matchSpread(...(seen || this.doubt(red, blue)));
+    return sigma ? 0.5 * (1 + erf(margin / (sigma * Math.SQRT2))) : this.winProb(margin);
+  }
+
   update(m, margin) {
+    const seen = this.doubt(m.red, m.blue);
     if (m.event != null) this.shared.visit([...m.red, ...m.blue], m.event);
     let misses = 0;
     for (const side of ["red", "blue"]) {
@@ -241,12 +276,14 @@ export class Split {
     this.robots += m.red.length + m.blue.length;
     const real = m.redTotal - m.blueTotal;
     if (real && margin && this.resN >= 20) {
-      const c = this.calls[band(this.winProb(margin))];
+      const c = this.calls[band(this.matchProb(margin, m.red, m.blue, seen))];
       c[0] += 1;
       c[1] += (real > 0) === (margin > 0) ? 1 : 0;
     }
     this.resSq += (real - margin) ** 2;
     this.resN += 1;
+    const [x, total] = seen, y = (real - margin) ** 2 / this.size(total), l = this.law;
+    l[0] += 1; l[1] += x; l[2] += y; l[3] += x * x; l[4] += x * y; l[5] += total;
     for (const side of ["red", "blue"]) {
       const teams = m[side];
       let solo = m[side + "Solo"];
@@ -362,12 +399,13 @@ export function winRange(model, red, blue) {
   let v = 0;
   for (let i = 0; i < teams.length; i++) for (let j = 0; j < teams.length; j++) v += w[i] * cov[i][j] * w[j];
   const s = Math.sqrt(Math.max(v * ratingScale(model), 0));
-  return [model.winProb(margin), model.winProb(margin - Z * s), model.winProb(margin + Z * s)];
+  const seen = model.doubt(red, blue);
+  return [margin, margin - Z * s, margin + Z * s].map((x) => model.matchProb(x, red, blue, seen));
 }
 
 // how often the favorite won in each of BANDS on the test regions, for when a region
 // hasn't had enough calls like it yet
-const USUAL = [0.93, 0.82, 0.68, 0.57];
+const USUAL = [0.93, 0.82, 0.67, 0.57];
 const SPAN = ["90% or more", "75 to 90%", "60 to 75%", "under 60%"];
 
 // how far to trust a call: ["Safe call", a sentence with how calls like it have gone]
