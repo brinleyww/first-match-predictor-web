@@ -1372,7 +1372,8 @@ function regionPage(first) {
   const every = Object.entries(REGIONS);
   const count = (p) => (p === "All" ? every.length : every.filter(([c]) => placeOf(c) === p).length);
   const prog = `<div class="seg prog" role="group" aria-label="Program">${Object.entries(PROGRAMS).map(([k, p]) =>
-    `<button data-do="program" data-k="${k}" aria-pressed="${k === settings.program}">${p.name}</button>`).join("")}</div>`;
+    `<button data-do="program" data-k="${k}" aria-pressed="${k === settings.program}">${p.name}</button>`).join("")}</div>
+    <p class="sota">The state-of-the-art FIRST match predictor</p>`;
   if (!every.length) {
     page.innerHTML = `${prog}<div class="empty"><h1>No FRC matches yet</h1><p>They haven't been put on the site. Try again later.</p></div>`;
     return;
