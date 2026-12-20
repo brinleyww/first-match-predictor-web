@@ -139,7 +139,7 @@ async function main() {
   const areas = [{ code: "world", name: "World", place: "All", of: rated }];
   for (const place of [...new Set(rated.map((r) => r.place))]) {
     const of = rated.filter((r) => r.place === place);
-    if (of.length > 1 && place !== "Championship") areas.push({ code: slug(place), name: `All ${place}`, place, of });
+    if (of.length > 1 && place !== "Championship") areas.push({ code: slug(place), name: place === "Elsewhere" ? "Rest of the world" : `All ${place}`, place, of });
   }
   const list = [];
   for (const a of areas) {

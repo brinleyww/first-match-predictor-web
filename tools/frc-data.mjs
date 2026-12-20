@@ -8,7 +8,7 @@
 //         teams/<region>.json   the teams seen there
 // An event that ended a few days ago is kept as it is, so most runs ask for very little.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const TBA = "https://www.thebluealliance.com/api/v3";
@@ -66,7 +66,10 @@ const iso = (s) => (s ? new Date(s * 1000).toISOString() : null);
 function regionOf(e) {
   const usa = e.country === "USA";
   if ([3, 4, 6].includes(e.event_type)) return ["cmp", "Championship", "Championship"];
-  if (e.district) return [e.district.abbreviation, e.district.display_name.replace(/^FIRST\s+/i, "").replace(/\s+District$/i, ""), usa ? "United States" : e.country || "Elsewhere"];
+  if (e.district) {
+    const name = e.district.display_name.replace(/\s+-\s+FIRST.*$/i, "").replace(/^FIRST\s+(in\s+)?/i, "").replace(/^Canada\s+-\s+/i, "").replace(/\s+(District|Robotics)$/i, "");
+    return [e.district.abbreviation, name, usa ? "United States" : e.country === "Canada" ? "Canada" : "Elsewhere"];
+  }
   if (usa && e.state_prov) {
     const st = Object.keys(STATES).find((k) => k === e.state_prov || STATES[k] === e.state_prov);
     if (st) return [`us-${st.toLowerCase()}`, STATES[st], "United States"];
@@ -173,11 +176,28 @@ async function main() {
   if (!KEY) throw new Error("Set TBA_KEY first (a read key from thebluealliance.com/account)");
   const year = new Date().getUTCFullYear();
   const regions = new Map(), people = new Map(), odd = { n: 0 };
-  for (const y of [year - 1, year]) {
-    const events = ((await get(`/events/${y}`)) || []).filter((e) => e.event_type in TYPES);
+  const lists = new Map();
+  for (const y of [year, year - 1]) lists.set(y, ((await get(`/events/${y}`)) || []).filter((e) => e.event_type in TYPES));
+  // A district can get a new code, or a state can become a district, between seasons.
+  // Last season's events go under this season's region so the two line up.
+  const byName = new Map(), byState = new Map(), now = new Set();
+  for (const e of lists.get(year)) {
+    const [code, name] = regionOf(e);
+    now.add(code);
+    byName.set(name, code);
+    if (e.district && e.country === "USA" && e.state_prov) byState.set(e.state_prov, code);
+  }
+  const home = (e) => {
+    const r = regionOf(e);
+    if (now.has(r[0]) || !now.size) return r;
+    const code = byName.get(r[1]) || (e.country === "USA" && byState.get(e.state_prov));
+    return code ? regionOf(lists.get(year).find((x) => regionOf(x)[0] === code)) : r;
+  };
+  for (const y of [year, year - 1]) {
+    const events = lists.get(y);
     const groups = new Map();
     for (const e of events) {
-      const [code, name, place] = regionOf(e);
+      const [code, name, place] = home(e);
       if (!regions.has(code)) regions.set(code, { code, name, place });
       if (!groups.has(code)) groups.set(code, []);
       groups.get(code).push(e);
@@ -195,6 +215,15 @@ async function main() {
   }
   for (const [code, map] of people) await save(`teams/${code}.json`, [...map.values()].sort((a, b) => a.number - b.number));
   const list = [...regions.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+  // files of a region that no longer exists under that code
+  for (const dir of [String(year - 1), String(year), "teams"]) {
+    for (const f of await readdir(path.join(OUT, dir)).catch(() => [])) {
+      if (f.endsWith(".json") && !regions.has(f.slice(0, -5))) {
+        await rm(path.join(OUT, dir, f));
+        changed += 1;
+      }
+    }
+  }
   const was = await old("index.json", null);
   if (changed || !was || JSON.stringify(was.regions) !== JSON.stringify(list) || was.year !== year) {
     await save("index.json", { year, updated: new Date().toISOString(), regions: list });
