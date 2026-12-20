@@ -1396,7 +1396,7 @@ function regionPage(first) {
     const q = document.getElementById("rq").value.trim().toLowerCase();
     // "wa" finds Washington from its code, "texs" still finds Texas
     const rows = q ? find(q, every, ([c, n]) => [null, n, `${c} ${c.replace(/^(US|CA)(?=..)/, "")} ${placeOf(c)}`], 30) : every.filter(([c]) => regionPlace === "All" || placeOf(c) === regionPlace);
-    document.getElementById("regions").innerHTML = rows.map(([c, n]) => `<button class="pick" data-region="${c}"${S && c === S.region ? ' aria-current="true"' : ""}>
+    document.getElementById("regions").innerHTML = rows.map(([c, n]) => `<button class="pick" data-region="${c}"${c === (S ? S.region : settings.get("region")) ? ' aria-current="true"' : ""}>
       ${q ? bold(n, q) : esc(n)}<small>${q || regionPlace === "All" ? esc(placeOf(c)) : c}</small></button>`).join("") || `<p class="legend">No region by that name.</p>`;
   };
   fill();
@@ -1451,7 +1451,7 @@ function show() {
     return;
   }
   if (route[0] === "region" || !S) {
-    regionPage(!S);
+    regionPage(!S && !REGIONS[settings.get("region")]);
     if (failed) page.insertAdjacentHTML("afterbegin", `<p class="error">${esc(failed)}</p>`);
     return;
   }
@@ -1547,7 +1547,13 @@ document.addEventListener("click", (e) => {
       break;
     case "copynotes": copyNotes(); break;
     case "unme": settings.set("me", null); show(); document.getElementById("mynum").focus(); break;
-    case "back": history.length > 1 ? history.back() : (location.hash = "#rankings"); break;
+    case "back":
+      // switched program and picked nothing: back to the region it had before
+      if (!S && REGIONS[settings.get("region")]) {
+        location.hash = "#rankings";
+        load(settings.get("region"));
+      } else history.length > 1 ? history.back() : (location.hash = "#rankings");
+      break;
     case "region": location.hash = "#region"; break;
     case "program":
       if (el.dataset.k === settings.program) break;
@@ -1556,13 +1562,7 @@ document.addEventListener("click", (e) => {
       A = null;
       opened = null;
       regionPlace = "All";
-      useProgram().then(() => {
-        const r = settings.get("region");
-        if (r && REGIONS[r]) {
-          location.hash = "#rankings";
-          load(r);
-        } else show();
-      });
+      useProgram().then(show);
       break;
     case "update": load(S.region, true); break;
     case "mine":
