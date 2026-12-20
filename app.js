@@ -289,7 +289,7 @@ function myBar() {
   }
   const place = S.ranked.indexOf(t) + 1;
   return `<div class="mybar"><span>Your team</span>
-    <button class="mine-go" data-do="showme"><mark class="num">${t}</mark> ${esc(nameOf(t))}<small>${place ? `${place}${ordinal(place)} of ${S.ranked.length}, rated ${S.model.strength(t).toFixed(1)}` : `hasn't played in ${esc(REGIONS[S.region])} this season`}</small></button>
+    <button class="mine-go" data-do="tome"><mark class="num">${t}</mark> ${esc(nameOf(t))}<small>${place ? `${place}${ordinal(place)} of ${S.ranked.length}, rated ${S.model.strength(t).toFixed(1)}` : `hasn't played in ${esc(REGIONS[S.region])} this season`}</small></button>
     <button class="plain" data-do="unme">Change</button></div>`;
 }
 
@@ -571,6 +571,133 @@ function teamPage(t) {
       <div class="quiet">${esc(info.city || "")}${n ? `${info.city ? ", " : ""}${place}${ordinal(place)} of ${S.ranked.length} in ${esc(REGIONS[S.region])}` : ""}</div>
     </div>${teamBody(t, 15)}`;
   wireNotes(t, page);
+}
+
+// ---- my team ----
+
+// the event to show for your team: the one on now or next, else the last one it played
+function myEvent() {
+  const t = me(), now = Date.now();
+  const mine = [...S.events.values()].filter((e) => eventTeams(e).length >= 4 && eventTeams(e).includes(t));
+  const soon = mine.filter((e) => Date.parse(e.end || e.start) + 2 * 86400000 >= now).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const last = mine.sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
+  return (soon[0] || last[0] || {}).code || null;
+}
+
+const PARTS = [["auto", "Auto"], ["tele", "Teleop"], ["end", "Endgame"]];
+
+// [[key, label, points, place among the region's teams]], or null when the data has no parts
+function parts(t) {
+  const all = S.ranked.map((x) => S.phases.strength(x));
+  if (!all.some((p) => p.auto || p.end)) return null;
+  const mine = S.phases.strength(t);
+  return PARTS.map(([k, label]) => [k, label, mine[k], all.filter((p) => p[k] > mine[k]).length + 1]);
+}
+
+function goals(t, ph) {
+  const out = [], n = S.ranked.length, place = S.ranked.indexOf(t) + 1, mine = S.model.strength(t);
+  const where = esc(REGIONS[S.region] || S.region);
+  if (place === 1 && n > 1) {
+    out.push(["Stay first", `You're the top rated team in ${where}, ${(mine - S.model.strength(S.ranked[1])).toFixed(1)} points a match ahead of ${S.ranked[1]}.`]);
+  } else if (place > 1) {
+    const mark = [1, 3, 5, 10, 25, 50, 100, 200].filter((m) => m < place).pop();
+    const need = S.model.strength(S.ranked[mark - 1]) - mine;
+    const above = S.ranked[place - 2];
+    out.push([mark === 1 ? `Be first in ${where}` : `Top ${mark} in ${where}`,
+      `About ${need.toFixed(1)} more points a match gets you there. Next up is <a href="#team/${above}">${above}</a>, ${S.model.strength(above) - mine < 0.05 ? "just" : (S.model.strength(above) - mine).toFixed(1)} ahead.`]);
+  }
+  if (ph) {
+    // the part with the most points to find: up to the top quarter, or the top tenth once you're past that
+    const gaps = ph.map(([k, label, value, at]) => {
+      const sorted = S.ranked.map((x) => S.phases.strength(x)[k]).sort((a, b) => b - a);
+      const [cut, tier] = at > n / 4 ? [Math.floor(n / 4), "quarter"] : [Math.floor(n / 10), "tenth"];
+      return { label, value, at, tier, target: sorted[cut], gain: sorted[cut] - value };
+    }).sort((a, b) => b.gain - a.gain);
+    const g = gaps[0];
+    if (g.gain >= 1) {
+      const then = S.ranked.filter((x) => S.model.strength(x) > mine + g.gain).length + 1;
+      out.push([`Find ${g.gain.toFixed(0)} more points in ${g.label.toLowerCase()}`, `You score ${g.value.toFixed(0)} there, ${g.at}${ordinal(g.at)} of ${n}. The top ${g.tier} scores ${g.target.toFixed(0)}. It's where you have the most to gain${then < place ? `, and matching them would put you around ${then}${ordinal(then)}` : ""}.`]);
+    }
+  }
+  if (A && A.board && A.board.order.includes(t)) {
+    const f = facts().get(t);
+    if (f && f.next) {
+      const p = winRange(S.model, [t, ...f.next.with], f.next.against)[0];
+      out.push([`Win ${f.next.label}`, `With ${f.next.with.join(" and ") || "no partner listed"} against ${f.next.against.join(" and ")}. You win ${pct(p)} of the time.`]);
+    }
+    const adv = advance(), a = adv.get(t);
+    if (a) {
+      const order = [...adv.entries()].sort((x, y) => y[1].total - x[1].total);
+      const at = order.findIndex(([x]) => x === t);
+      if (at > 0) {
+        const [up, ua] = order[at - 1];
+        out.push([`Pass ${up} on ${P().points.toLowerCase()}`, `You're ${at + 1}${ordinal(at + 1)} of ${order.length} at this event with ${apTotal(a)}. <a href="#team/${up}">${up}</a> has ${apShort(ua)}, ${Math.max(1, Math.round(ua.total - a.total))} more.`]);
+      } else if (order.length > 1) {
+        out.push([`Stay first on ${P().points.toLowerCase()}`, `You lead this event with ${apTotal(a)}, ${Math.round(a.total - order[1][1].total)} ahead of ${order[1][0]}.`]);
+      }
+    }
+  }
+  return out;
+}
+
+function mePage() {
+  const t = me();
+  if (!t) {
+    page.innerHTML = `<div class="empty"><h1>Which team is yours?</h1><p>Everything here is about that team.</p></div>
+      <form class="mybar" id="setme"><label for="mynum">Your team</label>
+        <input id="mynum" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Team number" autocomplete="off">
+        <button class="plain">Save</button></form>`;
+    document.getElementById("setme").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (setMe(document.getElementById("mynum").value)) show();
+    });
+    return;
+  }
+  const info = S.teams.get(t) || {}, n = S.played.get(t) || 0, place = S.ranked.indexOf(t) + 1;
+  const where = esc(REGIONS[S.region] || S.region);
+  const code = myEvent();
+  if (code) openEvent(code);
+  const here = code && A.board && A.board.order.includes(t);
+  if (here) workOut();
+  const played = S.matches.filter((m) => m.red.includes(t) || m.blue.includes(t));
+  const result = (m) => {
+    const side = m.red.includes(t) ? "red" : "blue", d = m[side + "Total"] - m[side === "red" ? "blueTotal" : "redTotal"];
+    return d > 0 ? "w" : d < 0 ? "l" : "d";
+  };
+  const count = (ms) => {
+    const c = { w: 0, l: 0, d: 0 };
+    ms.forEach((m) => c[result(m)]++);
+    return `${c.w}-${c.l}${c.d ? `-${c.d}` : ""}`;
+  };
+  const ph = n ? parts(t) : null;
+  const list = n ? goals(t, ph) : [];
+  const best = ph && [...ph].sort((a, b) => a[3] - b[3])[0];
+  page.innerHTML = `
+    <div class="team-head">
+      <span class="number num"><mark>${t}</mark></span>
+      <div class="name">${esc(info.name || "Not in the team list")}</div>
+      <div class="quiet">${esc(info.city || "")}</div>
+    </div>
+    ${n ? `<div class="figures">
+      <div><b class="num">${place}<small>${ordinal(place)}</small></b><span>of ${S.ranked.length} in ${where}</span></div>
+      <div><b class="num">${S.model.strength(t).toFixed(1)}</b><span>rating &plusmn;${plusMinus(S.model, t).toFixed(1)}</span></div>
+      <div><b class="num">${count(played)}</b><span>${S.stale ? "last season" : "this season"}</span></div>
+      <div><b class="num">${count(played.slice(-5))}</b><span>last ${Math.min(5, played.length)}</span></div>
+    </div>` : `<p class="legend">${t} hasn't played in ${where} this season, so there's nothing to go on yet.</p>`}
+    ${n && n < 5 ? `<p class="legend">Only ${n} ${n === 1 ? "match" : "matches"} so far, so all of this is still rough.</p>` : ""}
+    ${list.length ? `<div class="block-head"><h2>Goals</h2></div><ol class="goals">${list.map(([head, text]) => `<li><b>${head}</b><p>${text}</p></li>`).join("")}</ol>` : ""}
+    ${ph ? `<div class="block-head"><h2>Where your points come from</h2></div>
+      <div class="block parts">${ph.map(([k, label, value, at]) => `
+        <div class="part"><span>${label}</span><b class="num">${value.toFixed(0)}</b>
+          <i><i style="width:${(100 * (1 - (at - 1) / Math.max(S.ranked.length - 1, 1))).toFixed(0)}%"></i></i>
+          <small>${at}${ordinal(at)} of ${S.ranked.length}</small></div>`).join("")}
+        <p class="quiet">${best[3] <= S.ranked.length / 4 ? `${best[1]} is your best part. ` : ""}Points a match, next to every team in ${where}.</p></div>` : ""}
+    ${here ? `<div class="block-head"><h2>${esc(A.event.name)} <small>${day(A.event.start)}</small></h2></div>
+      ${hereBlock(t)}${yours()}
+      <div class="links"><a href="#scouting" data-do="toevent" data-code="${esc(code)}">Open in Scouting</a></div>`
+      : `<p class="legend">${t} isn't on the team list of an event in ${where} this season.</p>`}
+    ${awardBlock(t, 2)}
+    <div class="actions"><a class="plain" href="#team/${t}">Matches and notes</a><button class="plain" data-do="unme">Change team</button></div>`;
 }
 
 function ordinal(n) {
@@ -1428,7 +1555,7 @@ function toast(text, undo) {
 const scrolls = {};
 let shown = null;
 let lastTop = null; // the tab or sheet on screen, to know which way the next one slides in
-const TABS = ["rankings", "match", "scouting", "notes"];
+const TABS = ["rankings", "match", "scouting", "notes", "me"];
 
 function slide(kind) {
   page.classList.remove("from-left", "from-right", "rise");
@@ -1465,8 +1592,9 @@ function show() {
   else if (route[0] === "notes") notesPage();
   else if (route[0] === "scouting") scoutingPage();
   else if (route[0] === "event") eventPage();
+  else if (route[0] === "me") mePage();
   else rankings();
-  if (S.stale && route[0] !== "notes" && route[0] !== "event") page.insertAdjacentHTML("afterbegin", `<p class="old">No matches in ${esc(REGIONS[S.region] || S.region)} yet this season. Everything here goes by last season's matches, so take it as a rough guide. It's a new game with new robots.</p>`);
+  if (S.stale && route[0] !== "notes" && route[0] !== "event" && (route[0] !== "me" || me())) page.insertAdjacentHTML("afterbegin", `<p class="old">No matches in ${esc(REGIONS[S.region] || S.region)} yet this season. Everything here goes by last season's matches, so take it as a rough guide. It's a new game with new robots.</p>`);
   if (failed) page.insertAdjacentHTML("afterbegin", `<p class="error">${esc(failed)}</p>`);
   if (key !== shown) {
     if (route[0] !== "event") window.scrollTo(0, route[0] === "team" ? 0 : scrolls[key] || 0);
@@ -1495,7 +1623,7 @@ document.addEventListener("change", (e) => {
   if (Object.keys(mine).length) all[A.event.code] = mine;
   else delete all[A.event.code];
   settings.set("whatif", all);
-  scoutingPage();
+  show();
 });
 
 document.addEventListener("click", (e) => {
@@ -1520,6 +1648,7 @@ document.addEventListener("click", (e) => {
   }, 0);
   switch (act) {
     case "open": toggleRow(el.closest("li"), el.dataset.in, team); break;
+    case "tome": location.hash = "#me"; break;
     case "showme": {
       opened = { in: "rankings", team: me() };
       show();
@@ -1552,6 +1681,7 @@ document.addEventListener("click", (e) => {
       break;
     case "copynotes": copyNotes(); break;
     case "unme": settings.set("me", null); show(); document.getElementById("mynum").focus(); break;
+    case "toevent": settings.set("event", { ...settings.get("event", {}), [S.region]: el.dataset.code }); break;
     case "back":
       // switched program and picked nothing: back to the region it had before
       if (!S && REGIONS[settings.get("region")]) {
