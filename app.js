@@ -1,6 +1,6 @@
 import { fetchFrc, fetchSeason, fetchTeams, played } from "./data.js";
 import { Board, FOURTH, PICK_STYLE, RULES, allianceCount, bracket, captainPlan, draftPoints, eventOdds, finalOrder, forecast, leagueMatches, links, qualPoints, read, setRules } from "./draft.js";
-import { build, call, plusMinus, scoreRange, winRange } from "./model.js";
+import { build, call, erf, plusMinus, scoreRange, winRange } from "./model.js";
 import { PLACES, REGIONS, placeOf, useRegions } from "./regions.js";
 import { bold, find } from "./search.js";
 import { downloads, notes, settings } from "./store.js";
@@ -594,6 +594,43 @@ function parts(t) {
   return PARTS.map(([k, label]) => [k, label, mine[k], all.filter((p) => p[k] > mine[k]).length + 1]);
 }
 
+// How to find `gap` more points at the open event, likeliest way first.
+// { open: anything can still change, text }
+function route(t, a, gap) {
+  const b = A.board, n = b.order.length, row = (k) => a.rows.find((r) => r[0] === k);
+  const s = A.ahead && A.ahead.teams.get(t);
+  const quals = row("win"), draft = row("b0"), award = row("b2");
+  const from = b.order.indexOf(t) + 1;
+  // the seed that would cover it, from quals points alone
+  let to = from;
+  while (to > 1 && qualPoints(to, n) - quals[3] < gap) to--;
+  const covers = to < from && qualPoints(to, n) - quals[3] >= gap;
+  const ways = [];
+  if (s && covers) {
+    const sd = Math.max((s.high - s.low) / 2.56, 0.5);
+    const p = 0.5 * (1 + erf((to + 0.5 - s.seed) / sd / Math.SQRT2));
+    ways.push([p, `finish ${to}${ordinal(to)} or better in quals. You're headed for about ${from}${ordinal(from)}, and that's ${Math.round(qualPoints(to, n) - quals[3])} more`]);
+  }
+  if (draft && draft[4] && A.odds) {
+    const count = b.alliances.length;
+    const picked = A.odds.picked.get(t) || 0, by = A.odds.by.get(t) || [];
+    const k = by.indexOf(Math.max(...by));
+    if (picked > 0 && k >= 0 && draftPoints(k, 1, count) - draft[3] >= gap) {
+      ways.push([picked, `get picked, most likely by alliance ${k + 1}. That's ${draftPoints(k, 1, count)} points where ${Math.round(draft[3])} are counted now`]);
+    }
+    if (s && s.captain > 0 && draftPoints(count - 1, 0, count) - draft[3] >= gap) {
+      ways.push([s.captain, `seed in the top ${count} and be a captain. That's at least ${draftPoints(count - 1, 0, count)} points where ${Math.round(draft[3])} are counted now`]);
+    }
+  }
+  const prize = a.posted ? null : P().whatif.filter(([v]) => v >= gap).sort((x, y) => x[0] - y[0])[0];
+  const also = prize ? `${prize[1]} adds ${prize[0]}` : "";
+  const best = ways.filter((w) => w[0] >= 0.02).sort((x, y) => y[0] - x[0])[0];
+  if (best) return { open: true, text: `Likeliest way: ${best[1]}. About ${pct(best[0])} likely.${also ? ` A judged award would do it too: ${also}.` : ""}` };
+  if (a.soon || a.open) return { open: true, text: also ? `Nothing on the field is likely to cover it. A judged award would: ${also}.` : "Nothing left at this event is likely to cover it." };
+  if (also) return { open: true, text: `The matches are done, so only a judged award can still change this. ${also}.` };
+  return { open: false, text: covers ? `Finishing ${to}${ordinal(to)} in quals, not ${from}${ordinal(from)}, would have covered it.` : "" };
+}
+
 function goals(t, ph) {
   const out = [], n = S.ranked.length, place = S.ranked.indexOf(t) + 1, mine = S.model.strength(t);
   const where = esc(REGIONS[S.region] || S.region);
@@ -631,7 +668,10 @@ function goals(t, ph) {
       const at = order.findIndex(([x]) => x === t);
       if (at > 0) {
         const [up, ua] = order[at - 1];
-        out.push([`Pass ${up} on ${P().points.toLowerCase()}`, `You're ${at + 1}${ordinal(at + 1)} of ${order.length} at this event with ${apTotal(a)}. <a href="#team/${up}">${up}</a> has ${apShort(ua)}, ${Math.max(1, Math.round(ua.total - a.total))} more.`]);
+        const gap = Math.max(1, Math.round(ua.total - a.total)), how = route(t, a, gap);
+        const link = `<a href="#team/${up}">${up}</a>`;
+        if (how.open) out.push([`Pass ${up} on ${P().points.toLowerCase()}`, `You're ${at + 1}${ordinal(at + 1)} of ${order.length} at this event with ${apTotal(a)}. ${link} has ${apShort(ua)}, ${gap} more. ${how.text}`]);
+        else out.push([`${P().points} here are final`, `You finished ${at + 1}${ordinal(at + 1)} of ${order.length} with ${Math.round(a.total)}, ${gap} behind ${link}. ${how.text}`]);
       } else if (order.length > 1) {
         out.push([`Stay first on ${P().points.toLowerCase()}`, `You lead this event with ${apTotal(a)}, ${Math.round(a.total - order[1][1].total)} ahead of ${order[1][0]}.`]);
       }
@@ -691,7 +731,7 @@ function mePage() {
         <div class="part"><span>${label}</span><b class="num">${value.toFixed(0)}</b>
           <i><i style="width:${(100 * (1 - (at - 1) / Math.max(S.ranked.length - 1, 1))).toFixed(0)}%"></i></i>
           <small>${at}${ordinal(at)} of ${S.ranked.length}</small></div>`).join("")}
-        <p class="quiet">${best[3] <= S.ranked.length / 4 ? `${best[1]} is your best part. ` : ""}Points a match, next to every team in ${where}.</p></div>` : ""}
+        <p class="quiet">${best[3] <= S.ranked.length / 4 ? `${best[1]} is your best part. ` : ""}Ranking out of teams in ${where}.</p></div>` : ""}
     ${here ? `<div class="block-head"><h2>${esc(A.event.name)} <small>${day(A.event.start)}</small></h2></div>
       ${hereBlock(t)}${yours()}
       <div class="links"><a href="#scouting" data-do="toevent" data-code="${esc(code)}">Open in Scouting</a></div>`
