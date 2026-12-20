@@ -310,6 +310,14 @@ body.sheet #tabs { display: none; }
 .parts .quiet { margin: 8px 0 0; font-size: 13px; }
 .figures b small { font-size: 15px; font-weight: 600; }
 .actions a.plain { display: inline-flex; align-items: center; text-decoration: none; }
+.hello { display: grid; gap: 10px; padding: 16px; }
+.hello label { font-size: 13px; color: var(--quiet); }
+.hello input { min-height: 56px; border: 1px solid var(--rule); border-radius: 6px; background: var(--field); padding: 0 14px; font-family: var(--numbers); font-stretch: 75%; font-size: 30px; font-weight: 600; }
+.hello input:focus { border-color: var(--ink); outline: none; }
+.go { min-height: 50px; padding: 0 18px; border: 0; border-radius: 6px; background: var(--ink); color: var(--paper); font-size: 16px; font-weight: 650; transition: transform 0.08s; }
+.go:active { transform: scale(0.98); opacity: 0.85; }
+.go[disabled] { opacity: 0.6; }
+.pick.whole { font-weight: 650; border-bottom: 1px solid var(--rule); }
 .yours p { margin: 0 0 8px; }
 .yours p:last-child { margin: 0; }
 

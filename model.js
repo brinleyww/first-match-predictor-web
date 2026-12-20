@@ -3,6 +3,7 @@
 // the desktop app give the same numbers. check.mjs compares them.
 
 export const SETTINGS = { a: 2, b: 0.1, ia: 8, ib: 0.2, rookie: 0.5, known: 0.5, e: 0.5, c: 0.75, grow: 0 };
+export const FRC_SETTINGS = { a: 1, b: 0.1, ia: 8, ib: 0.2, rookie: 1, known: 1, e: 0, c: 1, grow: 0.5 };
 const BIAS_KEEP = 0.5 ** (1 / 50);
 // how sure a call is, by the favorite's chance
 export const BANDS = [[0.9, "Safe call"], [0.75, "Likely"], [0.6, "Lean"], [0, "Toss-up"]];
@@ -313,6 +314,20 @@ export class Split {
     if (avg) for (const t of this.shared.teams) if (this.seen(t)) out.set(t, this.strength(t) / avg);
     return out;
   }
+}
+
+// A stand-in for the model across a whole area. The ratings were worked out ahead of time
+// (tools/wide.mjs), so a team only knows its own uncertainty, not how it's tied to others.
+export function wideModel(file, grow = 0) {
+  const s = file.stats, rows = new Map(file.teams.map((r) => [r[0], r]));
+  const m = Object.create(Split.prototype);
+  Object.assign(m, { grow, law: s.law, fit: s.fit, resSq: s.resSq, resN: s.resN, bias: s.bias, calls: s.calls });
+  m.average = () => s.avg;
+  m.seen = (t) => rows.has(t);
+  m.strength = (t) => (rows.has(t) ? rows.get(t)[4] : s.avg);
+  m.spread = (t) => (rows.has(t) ? rows.get(t)[5] : s.avg);
+  m.covariance = (teams) => teams.map((t, i) => teams.map((_, j) => (i === j ? m.spread(t) ** 2 : 0)));
+  return m;
 }
 
 // separate ratings for auto, teleop and endgame, to see what a team is good at

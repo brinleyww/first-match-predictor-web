@@ -1,0 +1,36 @@
+name: Wide rankings
+
+# The phone app's "World" and "All United States" lists, and the file that finds a team's
+# region on the first screen. FTC comes from FTCScout (no key). FRC is made from the frc
+# folder once the FRC data job has filled it.
+
+on:
+  schedule:
+    - cron: "40 9 * * *"   # once a day
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wide
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: FTC
+        run: node tools/wide.mjs ftc wide
+      - name: FRC
+        run: if [ -f frc/index.json ]; then node tools/wide.mjs frc wide frc; fi
+      - name: Save what changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add wide
+          git diff --cached --quiet || (git commit -qm "Wide rankings" && git pull -q --rebase && git push -q)

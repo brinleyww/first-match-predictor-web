@@ -1,6 +1,6 @@
-import { fetchFrc, fetchSeason, fetchTeams, played } from "./data.js";
+import { fetchFrc, fetchSeason, fetchTeams, fetchWide, played } from "./data.js";
 import { Board, FOURTH, PICK_STYLE, RULES, allianceCount, bracket, captainPlan, draftPoints, eventOdds, finalOrder, forecast, leagueMatches, links, qualPoints, read, setRules } from "./draft.js";
-import { build, call, erf, plusMinus, scoreRange, winRange } from "./model.js";
+import { FRC_SETTINGS, build, call, erf, plusMinus, scoreRange, wideModel, winRange } from "./model.js";
 import { PLACES, REGIONS, placeOf, useRegions } from "./regions.js";
 import { bold, find } from "./search.js";
 import { downloads, notes, settings } from "./store.js";
@@ -31,7 +31,7 @@ const PROGRAMS = {
          claim: "Predicts 88% of matches with Likely+ confidence correctly",
          what: "These decide who moves on to the next level.",
          whatif: [[0, "No award"], [60, "Inspire, 1st"], [30, "Inspire, 2nd"], [15, "Inspire, 3rd"], [12, "Another award, 1st"], [6, "Another award, 2nd"], [3, "Another award, 3rd"]] },
-  frc: { name: "FRC", per: 3, picks: 2, style: null, model: { a: 1, b: 0.1, ia: 8, ib: 0.2, rookie: 1, known: 1, e: 0, c: 1, grow: 0.5 }, usual: [0.95, 0.85, 0.72, 0.57],
+  frc: { name: "FRC", per: 3, picks: 2, style: null, model: FRC_SETTINGS, usual: [0.95, 0.85, 0.72, 0.57],
          rules: { plays: 3, fixed: 8, reset: false, qual: [10, 12], draft: 17, places: [30, 20, 13, 7] },
          points: "District points", short: "DP",
          claim: "Predicts 91% of matches with Likely+ confidence correctly",
@@ -45,17 +45,58 @@ let frcIndex = null;
 async function useProgram(fresh = false) {
   setRules(P().rules);
   notes.use(settings.program);
-  if (settings.program === "ftc") return useRegions(null);
-  let index = fresh ? null : frcIndex;
-  if (!index) {
-    try {
-      index = await fetchFrc("index.json");
-      if (index) await downloads.set("frc_index", index);
-    } catch { /* offline, use the one on the phone */ }
-    index ||= await downloads.get("frc_index");
+  const program = settings.program;
+  if (program === "ftc") useRegions(null);
+  else {
+    let index = fresh ? null : frcIndex;
+    if (!index) {
+      try {
+        index = await fetchFrc("index.json");
+        if (index) await downloads.set("frc_index", index);
+      } catch { /* offline, use the one on the phone */ }
+      index ||= await downloads.get("frc_index");
+    }
+    frcIndex = index || null;
+    useRegions(index ? index.regions : []);
   }
-  frcIndex = index || null;
-  useRegions(index ? index.regions : []);
+  // whole areas (World, All United States), from files a scheduled job builds
+  let wide = fresh ? null : wides[program];
+  if (!wide) {
+    try {
+      wide = await fetchWide(program, "index.json");
+      if (wide) await downloads.set(`wide_${program}_index`, wide);
+    } catch { /* offline */ }
+    wide ||= await downloads.get(`wide_${program}_index`);
+  }
+  wides[program] = wide || null;
+  for (const a of areas()) REGIONS["*" + a.code] = a.name;
+}
+
+const wides = {};
+const areas = () => (wides[settings.program] ? wides[settings.program].areas : []);
+
+async function loadWide(area, refresh) {
+  const key = `wide_${settings.program}_${area}`;
+  let v = refresh ? null : await downloads.get(key);
+  if (!v) {
+    try {
+      const data = await fetchWide(settings.program, `${area}.json`);
+      if (!data) throw new Error("that area isn't on the site yet");
+      v = { when: Date.now(), data };
+      await downloads.set(key, v);
+    } catch (e) {
+      v = await downloads.get(key);
+      if (!v) throw e;
+    }
+  }
+  const f = v.data, rows = new Map(f.teams.map((r) => [r[0], r]));
+  REGIONS["*" + area] = f.name;
+  A = null;
+  S = { region: "*" + area, wide: true, season: f.season, stale: false, when: v.when, awards: new Map(), events: new Map(), matches: [],
+        teams: new Map(f.teams.map((r) => [r[0], { number: r[0], name: r[1], city: r[2], region: r[3] }])),
+        ranked: f.teams.map((r) => r[0]), played: new Map(f.teams.map((r) => [r[0], r[9]])),
+        model: wideModel(f, (P().model || {}).grow || 0),
+        phases: { strength: (t) => (rows.has(t) ? { auto: rows.get(t)[6], tele: rows.get(t)[7], end: rows.get(t)[8] } : { auto: 0, tele: 0, end: 0 }) } };
 }
 
 function season() {
@@ -71,6 +112,14 @@ async function load(region, refresh = false) {
   failed = "";
   show();
   try {
+    if (region[0] === "*") {
+      if (refresh) await useProgram(true);
+      await loadWide(region.slice(1), refresh);
+      settings.set("region", region);
+      busy = "";
+      show();
+      return;
+    }
     if (frc && refresh) await useProgram(true);
     if (frc && !frcIndex) throw new Error("the FRC files aren't there yet");
     const year = frc ? frcIndex.year : season();
@@ -268,15 +317,20 @@ function attachSearch(input, look, pick, none) {
 
 const teamHit = (t, q, tail) => `<b class="num">${bold(t, q)}</b><span>${bold(nameOf(t) || "Not in the team list", q)}</span><small>${tail}</small>`;
 
+const LONG = 300;
+
 function rankRows() {
-  const rows = S.ranked.map((t, i) => [t, i + 1]);
+  let rows = S.ranked.map((t, i) => [t, i + 1]);
+  const cut = rows.length > LONG + 50;
+  // a whole country is thousands of rows: the top ones, yours, and the one that's open
+  if (cut) rows = rows.filter(([t, place]) => place <= LONG || t === me() || isOpen("rankings", t));
   return `<ol class="rows">` + rows.map(([t, place]) => `
     <li id="t${t}" class="${t === me() ? "mine" : ""}${isOpen("rankings", t) ? " open" : ""}"><button class="row" data-do="open" data-in="rankings" data-team="${t}" aria-expanded="${isOpen("rankings", t)}">
       <span class="place num">${place}</span>
       <span class="team num">${t}</span>
-      <span class="name">${esc(nameOf(t))}</span>
+      <span class="name">${esc(nameOf(t))}${S.wide ? `<small>${esc(REGIONS[S.teams.get(t).region] || "")}</small>` : ""}</span>
       <span class="rating num">${S.model.strength(t).toFixed(1)}<small>&plusmn;${plusMinus(S.model, t).toFixed(1)}</small></span>
-    </button>${dropFor("rankings", t)}</li>`).join("") + `</ol>`;
+    </button>${dropFor("rankings", t)}</li>`).join("") + `</ol>` + (cut ? `<p class="legend" style="padding-bottom:0">The top ${LONG} of ${S.ranked.length}. Search finds the rest.</p>` : "");
 }
 
 // the strip at the top of Rankings: your team, or where to type it
@@ -508,6 +562,8 @@ function teamBody(t, limit) {
         <div class="quiet">${esc(ev ? ev.name : m.event)}, ${m.level === "Quals" ? "Q" + m.id : "playoffs"}</div></td>
       <td class="sc num"><span class="${side}">${m[side + "Total"]}</span>&ndash;<span class="${other}">${m[other + "Total"]}</span></td></tr>`;
   }).join("");
+  const home = S.wide && info.region ? `<p class="legend" style="padding-bottom:0">Plays in ${esc(REGIONS[info.region] || info.region)}. Its matches, awards and events are there.</p>
+    <div class="actions"><button class="plain" data-region="${esc(info.region)}">Open ${esc(REGIONS[info.region] || info.region)}</button></div>` : "";
   let figures = `<p class="legend">No matches in ${esc(REGIONS[S.region])} this season.</p>`;
   if (n) {
     const ph = S.phases.strength(t);
@@ -519,7 +575,7 @@ function teamBody(t, limit) {
     </div>`;
   }
   return `
-    ${figures}
+    ${figures}${home}
     ${info.city && limit < 15 ? `<p class="legend" style="padding-bottom:0">${esc(info.city)}</p>` : ""}
     ${limit < 15 ? "" : `<div class="actions">
       <button class="plain" data-do="mine" data-team="${t}">${t === me() ? "Not my team" : "This is my team"}</button>
@@ -631,13 +687,13 @@ function route(t, a, gap) {
   return { open: false, text: covers ? `Finishing ${to}${ordinal(to)} in quals, not ${from}${ordinal(from)}, would have covered it.` : "" };
 }
 
-function goals(t, ph) {
+function goals(t, ph, here) {
   const out = [], n = S.ranked.length, place = S.ranked.indexOf(t) + 1, mine = S.model.strength(t);
   const where = esc(REGIONS[S.region] || S.region);
   if (place === 1 && n > 1) {
     out.push(["Stay first", `You're the top rated team in ${where}, ${(mine - S.model.strength(S.ranked[1])).toFixed(1)} points a match ahead of ${S.ranked[1]}.`]);
   } else if (place > 1) {
-    const mark = [1, 3, 5, 10, 25, 50, 100, 200].filter((m) => m < place).pop();
+    const mark = [1, 3, 5, 10, 25, 50, 100, 200, 500, 1000, 2000, 5000].filter((m) => m < place).pop();
     const need = S.model.strength(S.ranked[mark - 1]) - mine;
     const above = S.ranked[place - 2];
     out.push([mark === 1 ? `Be first in ${where}` : `Top ${mark} in ${where}`,
@@ -656,7 +712,7 @@ function goals(t, ph) {
       out.push([`Find ${g.gain.toFixed(0)} more points in ${g.label.toLowerCase()}`, `You score ${g.value.toFixed(0)} there, ${g.at}${ordinal(g.at)} of ${n}. The top ${g.tier} scores ${g.target.toFixed(0)}. It's where you have the most to gain${then < place ? `, and matching them would put you around ${then}${ordinal(then)}` : ""}.`]);
     }
   }
-  if (A && A.board && A.board.order.includes(t)) {
+  if (here) {
     const f = facts().get(t);
     if (f && f.next) {
       const p = winRange(S.model, [t, ...f.next.with], f.next.against)[0];
@@ -710,7 +766,7 @@ function mePage() {
     return `${c.w}-${c.l}${c.d ? `-${c.d}` : ""}`;
   };
   const ph = n ? parts(t) : null;
-  const list = n ? goals(t, ph) : [];
+  const list = n ? goals(t, ph, here) : [];
   const best = ph && [...ph].sort((a, b) => a[3] - b[3])[0];
   page.innerHTML = `
     <div class="team-head">
@@ -718,11 +774,11 @@ function mePage() {
       <div class="name">${esc(info.name || "Not in the team list")}</div>
       <div class="quiet">${esc(info.city || "")}</div>
     </div>
-    ${n ? `<div class="figures">
+    ${n ? `<div class="figures"${S.wide ? ' style="grid-template-columns:repeat(3,1fr)"' : ""}>
       <div><b class="num">${place}<small>${ordinal(place)}</small></b><span>of ${S.ranked.length} in ${where}</span></div>
       <div><b class="num">${S.model.strength(t).toFixed(1)}</b><span>rating &plusmn;${plusMinus(S.model, t).toFixed(1)}</span></div>
-      <div><b class="num">${count(played)}</b><span>${S.stale ? "last season" : "this season"}</span></div>
-      <div><b class="num">${count(played.slice(-5))}</b><span>last ${Math.min(5, played.length)}</span></div>
+      ${S.wide ? `<div><b class="num">${n}</b><span>matches played</span></div>` : `<div><b class="num">${count(played)}</b><span>${S.stale ? "last season" : "this season"}</span></div>
+      <div><b class="num">${count(played.slice(-5))}</b><span>last ${Math.min(5, played.length)}</span></div>`}
     </div>` : `<p class="legend">${t} hasn't played in ${where} this season, so there's nothing to go on yet.</p>`}
     ${n && n < 5 ? `<p class="legend">Only ${n} ${n === 1 ? "match" : "matches"} so far, so all of this is still rough.</p>` : ""}
     ${list.length ? `<div class="block-head"><h2>Goals</h2></div><ol class="goals">${list.map(([head, text]) => `<li><b>${head}</b><p>${text}</p></li>`).join("")}</ol>` : ""}
@@ -735,6 +791,8 @@ function mePage() {
     ${here ? `<div class="block-head"><h2>${esc(A.event.name)} <small>${day(A.event.start)}</small></h2></div>
       ${hereBlock(t)}${yours()}
       <div class="links"><a href="#scouting" data-do="toevent" data-code="${esc(code)}">Open in Scouting</a></div>`
+      : S.wide ? (info.region ? `<p class="legend" style="padding-bottom:0">Your events, ${P().points.toLowerCase()} and picks are in your region.</p>
+        <div class="actions"><button class="plain" data-region="${esc(info.region)}">Open ${esc(REGIONS[info.region] || info.region)}</button></div>` : "")
       : `<p class="legend">${t} isn't on the team list of an event in ${where} this season.</p>`}
     ${awardBlock(t, 2)}
     <div class="actions"><a class="plain" href="#team/${t}">Matches and notes</a><button class="plain" data-do="unme">Change team</button></div>`;
@@ -1506,6 +1564,12 @@ function scoutMatches() {
 
 function scoutingPage() {
   const code = currentEvent();
+  if (!code && S.wide) {
+    const r = (S.teams.get(me()) || {}).region;
+    page.innerHTML = `<div class="empty"><h1>Events are by region</h1><p>${esc(REGIONS[S.region])} has rankings and match predictions. Schedules, selection and advancement are in each region.</p></div>
+      ${r ? `<div class="actions"><button class="plain" data-region="${esc(r)}">Open ${esc(REGIONS[r] || r)}</button></div>` : ""}`;
+    return;
+  }
   if (!code) {
     page.innerHTML = `<div class="empty"><h1>No events yet</h1><p>Try Update data when you're online.</p></div>`;
     return;
@@ -1546,8 +1610,43 @@ function eventPage() {
 
 let regionPlace = "All";
 
+// the first screen: which program, your team number, then straight to your region
+let welcome = { step: 1, region: null, picking: false, note: "" };
+
+function welcomePage() {
+  if (welcome.step === 2) {
+    const r = welcome.region;
+    page.innerHTML = `<div class="empty"><h1>${me()} plays in ${esc(REGIONS[r])}</h1><p>About 2 MB to download. Works offline after.</p></div>
+      <div class="hello"><button class="go" data-region="${esc(r)}">Continue to ${esc(REGIONS[r])}</button>
+        <button class="plain" data-do="pickregion">Pick another region</button></div>`;
+    return;
+  }
+  page.innerHTML = `<div class="empty" style="padding-bottom:4px"><h1>FIRST Match Predictor</h1><p>${P().claim}</p></div>
+    <div class="seg prog" role="group" aria-label="Program">${Object.entries(PROGRAMS).map(([k, p]) =>
+      `<button data-do="program" data-k="${k}" aria-pressed="${k === settings.program}">${p.name}</button>`).join("")}</div>
+    <form class="hello" id="hello"><label for="hellome">Your ${P().name} team number</label>
+      <input id="hellome" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Team number" value="${me() || ""}" autocomplete="off">
+      <button class="go">Continue</button></form>
+    <div class="links"><button data-do="pickregion">No team, just pick a region</button></div>`;
+  document.getElementById("hello").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const box = document.getElementById("hellome");
+    if (!setMe(box.value)) return box.focus();
+    const go = e.target.querySelector(".go");
+    go.disabled = true;
+    go.textContent = "Looking it up...";
+    let r = null;
+    try {
+      r = ((await fetchWide(settings.program, "where.json")) || {})[me()];
+    } catch { /* offline or not there yet: pick by hand */ }
+    if (r && REGIONS[r]) welcome = { ...welcome, step: 2, region: r };
+    else welcome = { ...welcome, picking: true, note: `Couldn't find where ${me()} plays. Pick the region here.` };
+    show();
+  });
+}
+
 function regionPage(first) {
-  const every = Object.entries(REGIONS);
+  const every = Object.entries(REGIONS).filter(([c]) => c[0] !== "*");
   const count = (p) => (p === "All" ? every.length : every.filter(([c]) => placeOf(c) === p).length);
   const prog = `<div class="seg prog" role="group" aria-label="Program">${Object.entries(PROGRAMS).map(([k, p]) =>
     `<button data-do="program" data-k="${k}" aria-pressed="${k === settings.program}">${p.name}</button>`).join("")}</div>
@@ -1558,6 +1657,7 @@ function regionPage(first) {
   }
   page.innerHTML = `
     ${prog}
+    ${welcome.note ? `<p class="old">${esc(welcome.note)}</p>` : ""}
     ${first ? `<div class="empty" style="padding-bottom:8px"><h1>Where do you compete?</h1><p>About 2 MB. Works offline after.</p></div>
       <div class="where-row" style="padding-bottom:0"><input id="firstme" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="Your team number (optional)" value="${me() || ""}" autocomplete="off" aria-label="Your team number"></div>` : ""}
     <div class="where-row"><input type="search" id="rq" placeholder="Search regions" aria-label="Find a region" autocomplete="off"></div>
@@ -1568,8 +1668,12 @@ function regionPage(first) {
     const q = document.getElementById("rq").value.trim().toLowerCase();
     // "wa" finds Washington from its code, "texs" still finds Texas
     const rows = q ? find(q, every, ([c, n]) => [null, n, `${c} ${c.replace(/^(US|CA)(?=..)/, "")} ${placeOf(c)}`], 30) : every.filter(([c]) => regionPlace === "All" || placeOf(c) === regionPlace);
-    document.getElementById("regions").innerHTML = rows.map(([c, n]) => `<button class="pick" data-region="${c}"${c === (S ? S.region : settings.get("region")) ? ' aria-current="true"' : ""}>
-      ${q ? bold(n, q) : esc(n)}<small>${q || regionPlace === "All" ? esc(placeOf(c)) : c}</small></button>`).join("") || `<p class="legend">No region by that name.</p>`;
+    const at = S ? S.region : settings.get("region");
+    // whole areas go first: World under All, All United States under United States
+    const whole = areas().filter((a) => (q ? a.name.toLowerCase().includes(q) : a.place === regionPlace));
+    document.getElementById("regions").innerHTML = whole.map((a) => `<button class="pick whole" data-region="*${a.code}"${"*" + a.code === at ? ' aria-current="true"' : ""}>
+      ${esc(a.name)}<small>${a.teams} teams, rankings and matches</small></button>`).join("") + (rows.map(([c, n]) => `<button class="pick" data-region="${c}"${c === at ? ' aria-current="true"' : ""}>
+      ${q ? bold(n, q) : esc(n)}<small>${q || regionPlace === "All" ? esc(placeOf(c)) : c}</small></button>`).join("") || (whole.length ? "" : `<p class="legend">No region by that name.</p>`));
   };
   fill();
   document.getElementById("rq").addEventListener("input", fill);
@@ -1620,6 +1724,11 @@ function show() {
   bar(route);
   if (busy && !S) {
     page.innerHTML = `<p class="busy">${esc(busy)}</p>`;
+    return;
+  }
+  if (!S && !REGIONS[settings.get("region")] && !welcome.picking && route[0] !== "region") {
+    welcomePage();
+    if (failed) page.insertAdjacentHTML("afterbegin", `<p class="error">${esc(failed)}</p>`);
     return;
   }
   if (route[0] === "region" || !S) {
@@ -1697,7 +1806,8 @@ document.addEventListener("click", (e) => {
       else toast(`${me()} hasn't played in ${REGIONS[S.region]} this season.`);
       break;
     }
-    case "place": regionPlace = el.dataset.k; regionPage(!S); break;
+    case "place": regionPlace = el.dataset.k; regionPage(!S && !REGIONS[settings.get("region")]); break;
+    case "pickregion": welcome = { ...welcome, picking: true }; show(); break;
     case "scout": settings.set("scout", el.dataset.k); scoutingPage(); slide("rise"); break;
     case "smine": scoutShow = el.dataset.k; scoutingPage(); break;
     case "loadmatch":

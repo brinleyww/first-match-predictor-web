@@ -67,6 +67,14 @@ export async function fetchEvent(season, code) {
   return (await ask(EVENT, { season, code })).eventByCode;
 }
 
+// a file made by tools/wide.mjs (a whole area's ratings), or null if it isn't there
+export async function fetchWide(program, file) {
+  const r = await fetch(`wide/${program}/${file}`, { cache: "no-cache" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`the rankings file answered ${r.status}`);
+  return r.json();
+}
+
 // a file made by tools/frc-data.mjs, or null if it isn't there
 export async function fetchFrc(file) {
   const r = await fetch(`frc/${file}`, { cache: "no-cache" });
