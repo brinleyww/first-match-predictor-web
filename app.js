@@ -31,7 +31,7 @@ const PROGRAMS = {
          claim: "Predicts 88% of matches with Likely+ confidence correctly",
          what: "These decide who moves on to the next level.",
          whatif: [[0, "No award"], [60, "Inspire, 1st"], [30, "Inspire, 2nd"], [15, "Inspire, 3rd"], [12, "Another award, 1st"], [6, "Another award, 2nd"], [3, "Another award, 3rd"]] },
-  frc: { name: "FRC", per: 3, picks: 2, style: null, model: FRC_SETTINGS, usual: [0.95, 0.85, 0.72, 0.57],
+  frc: { name: "FRC", per: 3, picks: 2, style: null, model: FRC_SETTINGS, usual: [0.96, 0.86, 0.71, 0.58],
          rules: { plays: 3, fixed: 8, reset: false, qual: [10, 12], draft: 17, places: [30, 20, 13, 7] },
          points: "District points", short: "DP",
          claim: "Predicts 91% of matches with Likely+ confidence correctly",

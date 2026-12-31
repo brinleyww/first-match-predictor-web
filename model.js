@@ -2,8 +2,8 @@
 // scores together, plus one on the points each robot scores by itself), so the phone and
 // the desktop app give the same numbers. check.mjs compares them.
 
-export const SETTINGS = { a: 2, b: 0.1, ia: 8, ib: 0.2, rookie: 0.5, known: 0.5, e: 0.5, c: 0.75, grow: 0 };
-export const FRC_SETTINGS = { a: 1, b: 0.1, ia: 8, ib: 0.2, rookie: 1, known: 1, e: 0, c: 1, grow: 0.5 };
+export const SETTINGS = { a: 2, b: 0.1, ia: 8, ib: 0.2, rookie: 0.5, known: 0.5, e: 0.5, c: 0.75, grow: 0, swing: 0.5, clip: 2.5 };
+export const FRC_SETTINGS = { a: 1, b: 0.1, ia: 8, ib: 0.2, rookie: 1, known: 1, e: 0, c: 1, grow: 0.5, swing: 0.5, clip: 0 };
 const BIAS_KEEP = 0.5 ** (1 / 50);
 // how sure a call is, by the favorite's chance
 export const BANDS = [[0.9, "Safe call"], [0.75, "Likely"], [0.6, "Lean"], [0, "Toss-up"]];
@@ -24,7 +24,7 @@ export function erf(x) {
 }
 
 class Kalman {
-  constructor(teams, { a = 1, b = 0.05, known = 1, e = 0, alone = false, carry = null, c = 0, rookies = null, rookie = 1 } = {}) {
+  constructor(teams, { a = 1, b = 0.05, known = 1, e = 0, alone = false, swing = 0, clip = 0, carry = null, c = 0, rookies = null, rookie = 1 } = {}) {
     this.teams = [...teams];
     this.idx = new Map(this.teams.map((t, i) => [t, i]));
     const n = this.n = this.teams.length;
@@ -32,7 +32,7 @@ class Kalman {
     this.alone = alone;
     this.cov = new Float64Array(alone ? n : n * n);
     this.on = new Uint8Array(n);
-    Object.assign(this, { a, b, known, e, c, rookie });
+    Object.assign(this, { a, b, known, e, c, rookie, swing, clip });
     this.carry = carry || new Map();
     this.rookies = rookies || new Set();
     this.event = new Map();
@@ -122,12 +122,14 @@ class Kalman {
 
   learn(teams, score) {
     const ix = teams.map((t) => this.start(t));
-    const noise = this.average() ** 2;
+    let noise = this.average() ** 2;
     if (noise === 0) return;
+    // a score further off than `clip` standard deviations only counts as that far off
+    const clipped = (miss, v) => (this.clip ? Math.min(Math.max(miss, -this.clip * Math.sqrt(v)), this.clip * Math.sqrt(v)) : miss);
     if (this.alone) {
       const i = ix[0];
       const gain = this.cov[i] / (this.cov[i] + noise);
-      this.mean[i] += gain * (score - this.mean[i]);
+      this.mean[i] += gain * clipped(score - this.mean[i], this.cov[i] + noise);
       this.cov[i] -= gain * this.cov[i];
       return;
     }
@@ -141,12 +143,16 @@ class Kalman {
         ph.push(v);
       }
     }
-    let s = noise, guess = 0;
-    for (const i of ix) {
-      guess += this.mean[i];
-      for (const j of ix) s += cov[i * n + j];
+    let guess = 0;
+    for (const i of ix) guess += this.mean[i];
+    // an alliance expected to score a lot is also a noisier one, so its score teaches less
+    if (this.swing) {
+      const usual = ix.length * this.average();
+      noise *= (Math.max(guess, 0.25 * usual) / usual) ** this.swing;
     }
-    const miss = score - guess;
+    let s = noise;
+    for (const i of ix) for (const j of ix) s += cov[i * n + j];
+    const miss = clipped(score - guess, s);
     for (let x = 0; x < tied.length; x++) {
       const gain = ph[x] / s, row = tied[x] * n;
       this.mean[tied[x]] += gain * miss;
@@ -158,8 +164,8 @@ class Kalman {
 export class Split {
   constructor(teams, { carry = null, rookies = null } = {}, s = SETTINGS) {
     const kw = { carry, c: s.c, rookies, rookie: s.rookie };
-    this.shared = new Kalman(teams, { a: s.a, b: s.b, known: s.known, e: s.e, ...kw });
-    this.solo = new Kalman(teams, { a: s.ia, b: s.ib, known: s.known, alone: true, ...kw });
+    this.shared = new Kalman(teams, { a: s.a, b: s.b, known: s.known, e: s.e, swing: s.swing, clip: s.clip, ...kw });
+    this.solo = new Kalman(teams, { a: s.ia, b: s.ib, known: s.known, alone: true, clip: s.clip, ...kw });
     this.scoreSum = 0;
     this.robots = 0;
     this.resSq = 0;
@@ -423,7 +429,7 @@ export function winRange(model, red, blue) {
 
 // how often the favorite won in each of BANDS on the test regions, for when a region
 // hasn't had enough calls like it yet
-const USUAL = [0.94, 0.83, 0.68, 0.58];
+const USUAL = [0.94, 0.82, 0.68, 0.58];
 const SPAN = ["90% or more", "75 to 90%", "60 to 75%", "under 60%"];
 
 // how far to trust a call: ["Safe call", a sentence with how calls like it have gone]
